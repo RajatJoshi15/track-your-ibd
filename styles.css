@@ -552,8 +552,6 @@ details.more-table summary { cursor: pointer; font-size: 0.8438rem; font-weight:
 /* water, alcohol and smoking charts */
 .chart.chart-sm { min-height: 120px; }
 .sublbl.chart-title { margin: 14px 0 4px; }
-.dose-edit { color: var(--muted); }
-.dose-edit:hover { color: var(--accent); }
 /* meal suggestions, From yesterday, water nudge, reminders */
 .sheet .favs { max-height: 154px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; margin: -2px; }
 .sug-note { display: flex; gap: 8px; align-items: flex-start; margin: -4px 0 12px; padding: 8px 12px; border-radius: 10px; background: var(--ack-v-bg); color: var(--ack-v-fg); font-size: 0.8438rem; }
@@ -864,3 +862,38 @@ input[type="text"], input[type="number"], input[type="time"], input[type="date"]
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
 .chart .hit.on { fill: var(--ink); fill-opacity: .08; }
+
+/* tiles: the tile shows entries, + adds one (44px tap area, smaller circle) */
+.qtile { position: relative; display: grid; min-width: 0; }
+.qtile .qbtn { width: 100%; }
+.qadd { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; background: none; color: var(--tfg); border-radius: 20px; }
+.qadd span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface); }
+.qadd .ic { width: 17px; height: 17px; stroke-width: 2.4; }
+#card-meds, #card-timeline { scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px)); outline: none; }
+.dose-row { flex-wrap: wrap; row-gap: 4px; }
+.dose-main { flex: 1 1 110px; }
+.dose-act { margin-left: auto; }
+.dose-name .kind { display: inline-block; }
+
+/* forms: swipe down on the title bar, and the discard question */
+.sheet-head { position: relative; touch-action: none; }
+.grab { position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 4px; background: var(--control-line); }
+.sheet-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--warn-soft); }
+@media (max-width: 699px) { .sheet-ask strong { flex-basis: 100%; } }
+@media (max-width: 699px) { .sheet-head { padding-top: 20px; } }
+@media (min-width: 700px) { .grab { display: none; } .sheet-head { touch-action: auto; } }
+
+/* voice button: installed app on phones only */
+#mic { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(88px + env(safe-area-inset-bottom, 0px)); z-index: 25; display: grid; place-items: center; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); }
+#mic .ic { width: 26px; height: 26px; }
+#mic { transition: opacity .15s; }
+body.scrolling #mic:not(:focus-visible) { opacity: 0; pointer-events: none; }
+body.sheet-open #mic { display: none; }
+body.has-mic main { padding-bottom: 180px; }
+body.has-mic:not(.sheet-open) #toast { bottom: calc(154px + env(safe-area-inset-bottom, 0px)); }
+.voice-text { font-size: 1.25rem; font-weight: 700; overflow-wrap: anywhere; }
+@media print { #mic { display: none; } }
+.voice-note { padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); font-size: 0.875rem; }
+.voice-note p, .voice-note ul { margin: 0 0 6px; }
+.voice-note p:last-child { margin: 0; }
+.voice-note ul { padding-left: 18px; }

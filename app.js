@@ -154,7 +154,7 @@ const DEFAULT_SETTINGS = { condition: null, waterGoal: 8, glassMl: 250, weightUn
 let R = { days: {}, meds: {}, settings: clone(DEFAULT_SETTINGS) };
 let SAMPLE = null;
 const D = () => SAMPLE || R;
-const S = { acks: {}, cel: {}, amReply: null, tab: 'today', date: today(), followToday: true, histMonth: today().slice(0, 7), trendDays: 30, ready: false, open: {} };
+const S = { acks: {}, cel: {}, amReply: null, tab: 'today', date: today(), tlKind: null, followToday: true, histMonth: today().slice(0, 7), trendDays: 30, ready: false, open: {} };
 
 /* ---------- storage: everything stays in this browser (IndexedDB) ---------- */
 function idbOpen() {
@@ -711,6 +711,8 @@ function render() {
   document.querySelectorAll('#nav button[data-tab]').forEach(b => {
     if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
+  updateMic(onboarding);
+  if (S.ready) syncHistory();
 }
 function syncState() {
   if (SAMPLE) return ['sample', 'Sample data'];
@@ -857,7 +859,7 @@ function viewToday() {
     </div>
     <div class="col">
       ${medsDueCard(date)}
-      <section class="card"><div class="card-head"><h2>Timeline</h2><span class="muted">${isToday ? 'Today so far' : fmtDay(date)}</span></div>${tipBox('timeline', 'Tap any entry to change it, or ✕ to delete it. To fill in an earlier day, use the arrows next to the date.')}${timeline(date)}</section>
+      <section class="card" id="card-timeline"><div class="card-head"><h2>Timeline${S.tlKind ? `: ${TILE_NAMES[S.tlKind]}` : ''}</h2>${S.tlKind ? '<button type="button" class="btn small" data-act="tlAll">Show all</button>' : `<span class="muted">${isToday ? 'Today so far' : fmtDay(date)}</span>`}</div>${tipBox('timeline', 'Tap any entry to change it, or ✕ to delete it. To fill in an earlier day, use the arrows next to the date.')}${timeline(date)}</section>
     </div>
   </div>`;
 }
@@ -1113,8 +1115,23 @@ function quickGrid(date) {
     ['ex', 'Exercise', exMins ? `${exMins} min` : 'Log activity'],
     ['checkin', 'Check-in', (day.checkins || []).length ? `${day.checkins.length} ${isToday ? 'today' : 'logged'} · add another` : isToday ? 'How do you feel?' : 'Not done'],
   ];
-  return `<div class="quick" role="group" aria-label="Log something">${items.map(([k, label, sub]) =>
-    `<button class="qbtn k-${k}" data-act="new" data-kind="${k}">${icon(k)}<strong>${label}</strong><small>${esc(sub)}</small></button>`).join('')}</div>`;
+  // Two buttons per tile: the tile shows that day's entries (or opens the form if there are none), and + always adds one.
+  return `<div class="quick" role="group" aria-label="Your log for this day">${items.map(([k, label, sub]) =>
+    `<div class="qtile k-${k}"><button type="button" class="qbtn" data-act="tile" data-kind="${k}">${icon(k)}<strong>${label}</strong><small>${esc(sub)}</small></button><button type="button" class="qadd" data-act="new" data-kind="${k}" aria-label="Add: ${label}"><span>${icon('plus')}</span></button></div>`).join('')}</div>`;
+}
+const TILE_NAMES = { bm: 'Bathroom', meal: 'Meals', sleep: 'Sleep', ex: 'Exercise', checkin: 'Check-ins' };
+function tileHasEntries(kind, date) {
+  const d = getDay(date), any = (...keys) => keys.some(k => (d[k] || []).length);
+  return kind === 'bm' ? any('bm', 'urges', 'gas') : kind === 'meal' ? any('meals') : kind === 'ex' ? any('exercise') : kind === 'checkin' ? any('checkins') : kind === 'sleep' ? !!d.sleep || any('naps') : false;
+}
+// Scrolls to a card on the page and moves keyboard focus there.
+function goToCard(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  let calm = false;
+  try { calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* ignore */ }
+  el.tabIndex = -1; el.focus({ preventScroll: true });
+  el.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
 }
 function waterCard(date) {
   const day = getDay(date), st = D().settings, n = day.water || 0, goal = st.waterGoal || 8, ml = st.glassMl || 250;
@@ -1192,6 +1209,8 @@ function periodCard(date) {
     <div class="card-foot"><button class="btn small" data-act="new" data-kind="period">${icon('period')}${p ? 'Edit' : isToday ? 'Log today' : 'Log this day'}</button></div>
     <p class="hint" style="margin-top:8px">Predictions are estimates. Don't rely on them for contraception.</p></section>`;
 }
+// + next to a dose: opens the form filled in for one more dose. It never logs by itself.
+function extraBtn(m) { return `<button type="button" class="icon-btn small bordered dose-extra" data-act="extraDose" data-med="${m.id}" aria-label="Log another dose of ${esc(m.name)}" title="Log another dose">${icon('plus')}</button>`; }
 function medsDueCard(date) {
   const meds = Object.values(D().meds);
   if (!meds.length) return `<section class="card"><div class="card-head"><h2>Medicines</h2></div><p class="empty">Add your medicines, vitamins and supplements to get a checklist for each day.</p><div class="card-foot"><button class="btn primary" data-act="addMed">${icon('plus')}Add a medicine</button></div></section>`;
@@ -1210,8 +1229,8 @@ function medsDueCard(date) {
       if (dose && dose.status === 'taken') taken++;
       const detail = [doseText(m, date), FOOD[m.food]].filter(Boolean).join(' · ');
       const act = dose
-        ? `<button class="status ${dose.status}" data-act="editDose" data-id="${dose.id}">${dose.status === 'taken' ? icon('ok') + fmtTime(dose.t) : 'Skipped'}</button><button class="icon-btn small dose-edit" data-act="editDose" data-id="${dose.id}" aria-label="Edit this log for ${esc(m.name)}" title="Edit">${icon('edit')}</button><button class="icon-btn small" data-act="rmDose" data-id="${dose.id}" aria-label="Remove this log for ${esc(m.name)}" title="Remove this log">${icon('x')}</button>`
-        : `<button class="btn small primary" data-act="take" data-med="${m.id}" data-time="${t}">Take</button><button class="icon-btn small" data-act="doseMore" data-med="${m.id}" data-time="${t}" aria-label="More options for ${esc(m.name)}">${icon('dots')}</button>`;
+        ? `<button class="status ${dose.status}" data-act="editDose" data-id="${dose.id}" title="Edit" aria-label="${esc(m.name)}: ${dose.status === 'taken' ? `taken at ${fmtTime(dose.t)}` : 'skipped'}. Edit">${dose.status === 'taken' ? icon('ok') + fmtTime(dose.t) : 'Skipped'}</button><button class="icon-btn small" data-act="rmDose" data-id="${dose.id}" aria-label="Remove this log for ${esc(m.name)}" title="Remove this log">${icon('x')}</button>${extraBtn(m)}`
+        : `<button class="btn small primary" data-act="take" data-med="${m.id}" data-time="${t}">Take</button>${extraBtn(m)}<button class="icon-btn small" data-act="doseMore" data-med="${m.id}" data-time="${t}" aria-label="More options for ${esc(m.name)}">${icon('dots')}</button>`;
       return `<li class="dose-row"><div class="dose-main"><span class="dose-name">${esc(m.name)}${m.kind !== 'medicine' ? `<span class="kind">${KINDS[m.kind]}</span>` : ''}</span><span class="dose-amt">${esc(detail)}</span>${m.instructions ? `<span class="dose-note">${esc(m.instructions)}</span>` : ''}</div><div class="dose-act">${act}</div></li>`;
     }).join('');
     const late = pending && ((isToday && toMin(t) < nowM - 60) || date < today());
@@ -1230,7 +1249,7 @@ function medsDueCard(date) {
   const extras = (day.doses || []).filter(x => !used.has(x.id)).sort((a, b) => (a.t > b.t ? 1 : -1));
   const extraHtml = extras.length ? `<div class="extra-doses"><span class="lbl">Other doses</span><ul class="dose-list">${extras.map(x => {
     const m = D().meds[x.medId];
-    return `<li class="dose-row"><div class="dose-main"><span class="dose-name">${esc(m ? m.name : x.name)}</span><span class="dose-amt">${esc([x.amount != null ? `${fmtNum(x.amount)} ${x.unit || ''}` : '', x.why].filter(Boolean).join(' · '))}</span></div><div class="dose-act"><button class="status ${x.status}" data-act="editDose" data-id="${x.id}">${x.status === 'taken' ? icon('ok') + fmtTime(x.t) : 'Skipped'}</button><button class="icon-btn small dose-edit" data-act="editDose" data-id="${x.id}" aria-label="Edit this log for ${esc(m ? m.name : x.name)}" title="Edit">${icon('edit')}</button><button class="icon-btn small" data-act="rmDose" data-id="${x.id}" aria-label="Remove this log for ${esc(m ? m.name : x.name)}" title="Remove this log">${icon('x')}</button></div></li>`;
+    return `<li class="dose-row"><div class="dose-main"><span class="dose-name">${esc(m ? m.name : x.name)}</span><span class="dose-amt">${esc([x.amount != null ? `${fmtNum(x.amount)} ${x.unit || ''}` : '', x.why].filter(Boolean).join(' · '))}</span></div><div class="dose-act"><button class="status ${x.status}" data-act="editDose" data-id="${x.id}" title="Edit" aria-label="${esc(m ? m.name : x.name)}: ${x.status === 'taken' ? `taken at ${fmtTime(x.t)}` : 'skipped'}. Edit">${x.status === 'taken' ? icon('ok') + fmtTime(x.t) : 'Skipped'}</button><button class="icon-btn small" data-act="rmDose" data-id="${x.id}" aria-label="Remove this log for ${esc(m ? m.name : x.name)}" title="Remove this log">${icon('x')}</button>${m ? extraBtn(m) : ''}</div></li>`;
   }).join('')}</ul></div>` : '';
   return `<section class="card" id="card-meds"><div class="card-head"><h2>Medicines</h2><span class="muted">${total ? `${taken} of ${total} taken` : 'Nothing scheduled'}</span></div>
     ${html || '<p class="empty">Nothing scheduled for this day.</p>'}${extraHtml}
@@ -1294,6 +1313,12 @@ function timeline(date) {
   }
   if (!items.length) return '<p class="empty">Nothing logged for this day yet. Use the buttons to add entries as you go.</p>';
   items.sort((a, b) => a.m - b.m);
+  // Opened from a tile: show only that kind.
+  if (S.tlKind) {
+    const only = items.filter(i => i.kind === S.tlKind || (S.tlKind === 'sleep' && i.kind === 'nap'));
+    if (!only.length) return '<p class="empty">Nothing of this kind logged for this day.</p>';
+    items.splice(0, items.length, ...only);
+  }
   const TL_ICON = { drinks: 'drink', cigs: 'smoke' };
   return `<ul class="tl">${items.map(i => `<li><button class="tl-item k-${i.kind}" ${i.attrs}><time>${i.t ? fmtTime(i.t) : 'All day'}</time><span class="tl-ic">${icon(TL_ICON[i.kind] || i.kind)}</span><span class="tl-main"><strong>${i.title}</strong>${i.sub ? `<span class="tl-sub">${i.sub}</span>` : ''}</span></button>${i.rm ? `<button class="icon-btn small tl-rm" ${i.rm}>${icon('x')}</button>` : ''}</li>`).join('')}</ul>`;
 }
@@ -1651,6 +1676,7 @@ function viewMore() {
         <label class="toggle"><input type="checkbox" name="showAlcohol" id="s-alcohol" ${st.showAlcohol !== false ? 'checked' : ''}><span>Show the alcohol counter on Today</span></label>
         <label class="toggle"><input type="checkbox" name="showSmoking" id="s-smoking" ${st.showSmoking !== false ? 'checked' : ''}><span>Show the smoking counter on Today</span></label>
         <label class="toggle"><input type="checkbox" name="celebrate" id="s-celebrate" ${st.celebrate !== false ? 'checked' : ''}><span>Celebration animations <span class="hint">small animations when you reach a goal; off automatically if your phone is set to reduce motion</span></span></label>
+        ${voiceAvailable() ? `<label class="toggle"><input type="checkbox" name="showMic" id="s-mic" ${st.showMic !== false ? 'checked' : ''}><span>Show the voice button <span class="hint">your browser's speech service, usually Google, turns your voice into text</span></span></label>` : ''}
         ${group('Appearance', seg('theme', ['Match my phone', 'Light', 'Dark'], R.settings.theme || 'system', { values: ['system', 'light', 'dark'] }))}
         ${group('Text size', seg('textSize', ['Standard', 'Large', 'Larger'], R.settings.textSize || 'standard', { values: TEXT_SIZES }) + '<span class="hint">Makes all the writing in the app bigger.</span>')}
         <div class="row3">
@@ -2407,23 +2433,28 @@ function controlSelector(el) {
   if (d.length) return d.map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${CSS.escape(v)}"]`).join('');
   return el.id ? '#' + CSS.escape(el.id) : null;
 }
-function openSheet({ title, body, onSave, onDelete, onInput, saveLabel = 'Save', extraFoot = '' }) {
+function openSheet({ title, body, onSave, onDelete, onInput, onClose, saveLabel = 'Save', closeLabel = 'Done', extraFoot = '' }) {
   const root = $('#sheet');
   // Remember what opened the sheet (unless one sheet is opening another), so focus can go back there.
   const a = document.activeElement;
   if (a && a !== document.body && !root.contains(a)) sheetOpener = { el: a, sel: controlSelector(a) };
-  root.innerHTML = `<div class="scrim" data-act="closeSheet"></div>
+  endSheetCtx();
+  root.innerHTML = `<div class="scrim" data-act="dismissSheet"></div>
     <form class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" novalidate>
-      <header class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="Close">${icon('x')}</button></header>
+      <header class="sheet-head"><span class="grab" aria-hidden="true"></span><h2 id="sheet-title">${esc(title)}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="Close">${icon('x')}</button></header>
       <div class="sheet-body">${body}</div>
+      <div class="sheet-ask" role="alert" hidden><strong>Discard what you entered?</strong><span class="grow"></span><button type="button" class="btn small" data-act="keepEditing">Keep editing</button><button type="button" class="btn small danger" data-act="discardSheet">Discard</button></div>
       <footer class="sheet-foot">${onDelete ? '<button type="button" class="btn danger ghost" data-act="sheetDelete">Delete</button>' : ''}${extraFoot}<span class="grow"></span>
-        ${onSave ? `<button type="button" class="btn ghost" data-act="closeSheet">Cancel</button><button type="submit" class="btn primary">${esc(saveLabel)}</button>` : '<button type="button" class="btn primary" data-act="closeSheet">Done</button>'}</footer>
+        ${onSave ? `<button type="button" class="btn ghost" data-act="closeSheet">Cancel</button><button type="submit" class="btn primary">${esc(saveLabel)}</button>` : `<button type="button" class="btn primary" data-act="closeSheet">${esc(closeLabel)}</button>`}</footer>
     </form>`;
   root.hidden = false;
   document.body.classList.add('sheet-open');
   $('.app').inert = true; // keyboard and screen readers stay inside the sheet
   const form = $('form', root);
-  sheetCtx = { onSave, onDelete, onInput, form };
+  sheetCtx = { onSave, onDelete, onInput, onClose, form, touched: false, start: '', watcher: watchSheet() };
+  const ctx = sheetCtx;
+  ['pointerdown', 'keydown', 'input'].forEach(n => $('.sheet-body', form).addEventListener(n, e => { if (e.isTrusted) ctx.touched = true; }));
+  initSheetSwipe(form);
   form.addEventListener('submit', e => {
     e.preventDefault();
     if (!onSave) return closeSheet();
@@ -2437,8 +2468,87 @@ function openSheet({ title, body, onSave, onDelete, onInput, saveLabel = 'Save',
   applyWhen(form);
   if (onInput) onInput(form, null);
   initWheels(form);
+  ctx.start = formState(form);
+  syncHistory();
   requestAnimationFrame(() => form.focus({ preventScroll: true }));
 }
+const formState = form => JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
+function sheetDirty() { return !!(sheetCtx && sheetCtx.onSave && sheetCtx.touched && formState(sheetCtx.form) !== sheetCtx.start); }
+function isAsking() { return !!sheetCtx && !$('.sheet-ask', sheetCtx.form).hidden; }
+function askDiscard(on) {
+  if (!sheetCtx) return;
+  const f = sheetCtx.form;
+  $('.sheet-ask', f).hidden = !on; $('.sheet-foot', f).hidden = on;
+  if (on) $('[data-act="keepEditing"]', f).focus({ preventScroll: true }); else f.focus({ preventScroll: true });
+}
+// Back, Esc, a swipe down or a tap outside: close the form, but ask first if something was entered.
+// Back or Esc again while it's asking discards (force). Returns true if the form closed.
+function requestCloseSheet(force = false) {
+  if (!sheetCtx) return true;
+  if (sheetDirty() && !(force && isAsking())) { askDiscard(true); return false; }
+  closeSheet();
+  return true;
+}
+// Android's Back button in Chrome goes to a CloseWatcher first, so it closes the form and not the app.
+function watchSheet() {
+  if (!('CloseWatcher' in window)) return null;
+  try {
+    const w = new window.CloseWatcher();
+    w.oncancel = e => { if (sheetDirty() && !isAsking()) { e.preventDefault(); askDiscard(true); } };
+    w.onclose = () => { if (sheetCtx && sheetCtx.watcher === w) closeSheet(); };
+    return w;
+  } catch (e) { return null; }
+}
+function endSheetCtx() {
+  const c = sheetCtx;
+  sheetCtx = null;
+  if (!c) return;
+  if (c.watcher) c.watcher.destroy();
+  if (c.onClose) c.onClose();
+}
+// Swipe down on the title bar. The rest of the form is left alone, because it scrolls and has time wheels.
+function initSheetSwipe(form) {
+  const head = $('.sheet-head', form);
+  let y0 = null, t0 = 0, dy = 0;
+  head.addEventListener('pointerdown', e => {
+    if (e.target.closest('button') || window.innerWidth >= 700) return;
+    y0 = e.clientY; t0 = Date.now(); dy = 0;
+    try { head.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    form.style.transition = 'none';
+  });
+  head.addEventListener('pointermove', e => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); form.style.transform = `translateY(${dy}px)`; });
+  const end = e => {
+    if (y0 == null) return;
+    y0 = null;
+    const far = e.type === 'pointerup' && (dy > 110 || (dy > 35 && dy / Math.max(1, Date.now() - t0) > 0.5));
+    if (far && requestCloseSheet()) return;
+    form.style.transition = 'transform .15s ease-out'; form.style.transform = '';
+  };
+  head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+}
+/* ---------- Back button ---------- */
+// One history step for a tab other than Today, and one more for an open form. Back undoes them in order.
+let histAt = 0, histBusy = false, histQueued = false;
+const histWant = () => (S.tab !== 'today' ? 1 : 0) + (sheetCtx ? 1 : 0);
+// Waits for the current action to finish, so one form replacing another doesn't touch the history.
+function syncHistory() { if (!histQueued) { histQueued = true; setTimeout(applyHistory, 0); } }
+function applyHistory() {
+  histQueued = false;
+  if (histBusy) return;
+  const want = histWant();
+  try {
+    while (histAt < want) { history.pushState({ l: histAt + 1 }, ''); histAt++; }
+    if (histAt > want) { histBusy = true; history.go(want - histAt); }
+  } catch (e) { histBusy = false; }
+}
+window.addEventListener('popstate', e => {
+  histAt = (e.state && e.state.l) || 0;
+  if (histBusy) { histBusy = false; syncHistory(); return; }
+  if (sheetCtx && histWant() > histAt) requestCloseSheet(true);
+  if (!sheetCtx && histWant() > histAt) { S.tlKind = null; S.tab = 'today'; if (S.followToday) S.date = today(); render(); window.scrollTo(0, 0); }
+  syncHistory();
+});
+try { history.scrollRestoration = 'manual'; histAt = (history.state && history.state.l) || 0; } catch (e) { /* ignore */ }
 // Lists with a height limit scroll; the bottom edge fades while there's more below.
 function initScrollFades(root) {
   if (!root) return;
@@ -2453,7 +2563,8 @@ function closeSheet() {
   root.hidden = true; root.innerHTML = '';
   document.body.classList.remove('sheet-open');
   $('.app').inert = false;
-  sheetCtx = null;
+  endSheetCtx();
+  syncHistory();
   // Put focus back on the control that opened the sheet (after any re-render), unless another sheet opened.
   requestAnimationFrame(() => {
     const o = sheetOpener;
@@ -2539,14 +2650,16 @@ function isNightTime(hm, date) {
 // "Nothing came" is saved in `urges` and "Just gas" in `gas`, never in `bm`, so trip counts and the score stay standard.
 const BM_KINDS = [['bm', 'Bowel movement'], ['urge', 'Nothing came'], ['gas', 'Just gas']];
 const BM_LIST = { bm: 'bm', urge: 'urges', gas: 'gas' };
-function sheetBm(date, entry, kind = 'bm') {
+// voice: { heard, pre, set, ask } from parseBmVoice. The form opens filled in, with a note on what to check.
+function sheetBm(date, entry, kind = 'bm', voice = null) {
   const prev = (getDay(date).bm || []).slice(-1)[0];
   const t = entry ? entry.t : defTime(date);
   const e = Object.assign({ bristol: prev ? prev.bristol : 4, blood: 0 }, entry || { id: uid(), t, urgency: 0, pain: 0, night: isNightTime(t, date), note: '' });
+  if (voice) Object.assign(e, { bristol: null }, voice.pre); // stool type stays empty unless it was said
   const bristol = `<div class="bristol">${[1, 2, 3, 4, 5, 6, 7].map(n => `<label><input type="radio" name="bristol" value="${n}" ${n === e.bristol ? 'checked' : ''}><span><b>${n}</b><small>${BRISTOL[n]}</small></span></label>`).join('')}</div>`;
   openSheet({
     title: entry ? { bm: 'Edit bathroom trip', urge: 'Edit urge', gas: 'Edit gas' }[kind] : 'Bathroom trip',
-    body: `${group('What happened?', seg('what', BM_KINDS.map(x => x[1]), kind, { values: BM_KINDS.map(x => x[0]) }))}
+    body: `${voice ? voiceNote(voice) : ''}${group('What happened?', seg('what', BM_KINDS.map(x => x[1]), kind, { values: BM_KINDS.map(x => x[0]) }))}
       <div class="row2">${timeWheel('t', 'Time', e.t)}<label class="toggle"><input type="checkbox" name="night" id="f-night" ${e.night ? 'checked' : ''}><span>Woke me up at night</span></label></div>
       <p class="hint" data-when="what:urge">Saved as an urge, not a bathroom trip, so it doesn't change your trip count or score.</p>
       <p class="hint" data-when="what:gas">Saved as gas, not a bathroom trip, so it doesn't change your trip count or score.</p>
@@ -2587,6 +2700,14 @@ function sheetBm(date, entry, kind = 'bm') {
     },
     onDelete: entry ? () => removeEntry(date, BM_LIST[kind], e.id, { bm: 'bathroom trip', urge: 'urge', gas: 'gas entry' }[kind]) : null,
   });
+  if (voice) {
+    // Closing this form asks before throwing away what was said.
+    sheetCtx.touched = true; sheetCtx.start = '';
+    if (voice.pre.night) sheetCtx.form.dataset.nightTouched = '1';
+  }
+}
+function voiceNote(v) {
+  return `<div class="voice-note"><p>I heard “${esc(v.heard)}”.</p>${v.set.length ? `<p><strong>Filled in:</strong> ${esc(v.set.join(', '))}.</p>` : ''}${v.ask.length ? `<p><strong>Please check:</strong></p><ul>${v.ask.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p>Nothing is saved until you tap Save.</p></div>`;
 }
 
 /* ---------- built-in food list (used only to suggest meal ratings and tags) ---------- */
@@ -3197,14 +3318,15 @@ function sheetDose(date, opts = {}) {
   const a0 = m0 ? doseAmount(m0, date) : { amount: null };
   const site0 = nextSite(medId);
   const d = existing ? clone(existing) : { id: uid(), medId, slot: opts.slot || null, status: opts.status || 'taken', t: date === today() ? nowHM() : opts.slot || '12:00', amount: a0.amount, unit: m0 && m0.unit, reason: 'Forgot', why: '', site: site0.next, note: '' };
-  const fixed = !!(existing || opts.slot);
+  const fixed = !!(existing || opts.slot || opts.extra);
+  const already = !existing && opts.extra ? takenCount(getDay(date), medId) : 0;
   const unitOf = m => (m && m.unit !== 'other' ? m.unit : 'units');
   const who = fixed
     ? `<input type="hidden" name="medId" value="${esc(medId)}"><div class="btns" style="justify-content:space-between"><p><strong>${esc(m0 ? m0.name : d.name || 'Medicine')}</strong>${d.slot ? ` <span class="muted">· scheduled ${fmtTime(d.slot)}</span>` : ''}</p>${m0 ? `<button type="button" class="btn small ghost" data-act="editMed" data-id="${m0.id}">Edit or remove this medicine</button>` : ''}</div>`
     : field('Medicine or supplement', `<select name="medId" id="f-medId">${list.map(m => `<option value="${m.id}" ${m.id === medId ? 'selected' : ''}>${esc(m.name)}${m.schedule && m.schedule.type === 'prn' ? ' (as needed)' : ''}</option>`).join('')}</select>`);
   openSheet({
-    title: existing ? 'Edit dose' : 'Log a dose',
-    body: `${who}
+    title: existing ? 'Edit dose' : opts.extra ? 'Log another dose' : 'Log a dose',
+    body: `${who}${already ? `<p class="hint">Already logged as taken ${date === today() ? 'today' : 'that day'}: ${already} ${plural(already, 'dose', 'doses')}.</p>` : ''}
       ${group('Status', seg('status', ['Taken', 'Skipped'], d.status, { values: ['taken', 'skipped'] }))}
       <div class="row2">${timeWheel('t', 'Time', d.t)}${field(`Amount (<span data-unit>${esc(unitOf(m0))}</span>)`, numInput('amount', d.amount, 'min="0"'), 'data-when="status:taken"')}</div>
       ${field('Why was it skipped?', `<select name="reason" id="f-reason">${SKIP_REASONS.map(r => `<option ${r === d.reason ? 'selected' : ''}>${r}</option>`).join('')}</select>`, 'data-when="status:skipped"')}
@@ -3499,6 +3621,207 @@ function sheetRefill(m) {
   });
 }
 
+/* ---------- voice ---------- */
+// Only in the installed app on a phone or tablet, and only if the browser can recognise speech.
+// The browser's own speech service does the listening. The app only gets the words, and asks before saving.
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+function voiceAvailable() {
+  try { return !!SpeechRec && isInstalled() && window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+}
+function updateMic(onboarding) {
+  const on = S.ready && !onboarding && voiceAvailable() && R.settings.showMic !== false;
+  $('#mic').hidden = !on;
+  document.body.classList.toggle('has-mic', on);
+}
+// The button gets out of the way while the page is moving.
+let micT = 0;
+window.addEventListener('scroll', () => {
+  document.body.classList.add('scrolling');
+  clearTimeout(micT); micT = setTimeout(() => document.body.classList.remove('scrolling'), 500);
+}, { passive: true });
+const VOICE_HELP = '<p class="hint">Try: “Add two glasses of water”, “Bathroom trip with a little blood and pain 4”, “Took my” and a medicine name, or “Log a meal”.</p>';
+function startVoice() {
+  if (R.settings.voiceOk) return listen();
+  openSheet({
+    title: 'Log by voice',
+    body: `<p>When you speak, your browser's speech service turns it into text. On Android that is usually Google, so <strong>your voice may be sent to Google</strong>. It needs an internet connection.</p><p>IBD Tracker gets only the words. It doesn't record or keep your voice, and your log stays on this device.</p><p>You always confirm before anything is saved. You can hide the button in More › Settings.</p>`,
+    saveLabel: 'Turn on voice',
+    onSave: () => { R.settings.voiceOk = true; if (!SAMPLE) saveSettings(); listen(); return false; },
+  });
+}
+function listen() {
+  let rec, done = false, heard = '', alts = [];
+  const finish = fn => { if (done) return; done = true; fn(); };
+  openSheet({
+    title: 'Listening…', closeLabel: 'Cancel',
+    body: `<p class="voice-text" aria-live="polite">Speak now</p>${VOICE_HELP}`,
+    onClose: () => { done = true; try { rec.abort(); } catch (e) { /* already stopped */ } },
+  });
+  const line = $('.voice-text');
+  try {
+    rec = new SpeechRec();
+    rec.lang = /^en/i.test(navigator.language || '') ? navigator.language : 'en-US';
+    rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+    rec.onresult = e => {
+      const r = e.results[e.results.length - 1];
+      heard = r[0].transcript.trim(); alts = [...r].map(a => a.transcript.trim());
+      if (heard) line.textContent = `“${heard}”`;
+      if (r.isFinal) finish(() => voiceHeard(alts));
+    };
+    rec.onerror = e => finish(() => voiceProblem({
+      'not-allowed': 'The microphone is blocked. Allow it for this app in your phone settings, then try again.',
+      'service-not-allowed': 'Speech recognition isn\'t allowed on this device.',
+      'audio-capture': 'No microphone was found.',
+      network: 'Speech recognition needs an internet connection.',
+      'no-speech': 'I didn\'t hear anything.',
+    }[e.error] || 'Speech recognition stopped.'));
+    rec.onend = () => finish(() => (heard ? voiceHeard(alts) : voiceProblem('I didn\'t hear anything.')));
+    rec.start();
+  } catch (e) { finish(() => voiceProblem('Speech recognition couldn\'t start.')); }
+}
+function voiceProblem(msg) {
+  openSheet({ title: 'Log by voice', closeLabel: 'Close', body: `<p>${esc(msg)}</p>${VOICE_HELP}`, extraFoot: '<button type="button" class="btn" data-act="voiceAgain">Try again</button>' });
+}
+// Turns a sentence into one simple action. Anything unclear is refused, not guessed.
+// Reads the details of a bathroom trip out of a sentence. s is lower case with single spaces and a space at each end.
+// Returns what to fill in (pre), words for it (set), what the person has to check or choose (ask), and the rest of the sentence.
+function parseBmVoice(s) {
+  const pre = {}, set = [], ask = [], T = '(?:blood|mucus|pain|cramps|cramping|urgency|gas)';
+  Object.entries({ one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }).forEach(([w, n]) => { s = s.replace(new RegExp(` ${w}(?= )`, 'g'), ` ${n}`); });
+  // Finds a phrase, removes it from the sentence and returns the match.
+  const take = re => { const m = s.match(re); if (m) s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return m; };
+  let m, timed = false, kind = 'bm';
+  while (take(/ (?:(?:at|around|about) )?\d{1,2}(?: \d{2})? ?(?:am|pm|a\.m\.?|p\.m\.?|oclock)(?= )/) || take(/ (?:\d+|an|half an) (?:minutes?|mins?|hours?) ago(?= )/) || take(/ (?:earlier|this morning|this afternoon|this evening|just now)(?= )/)) timed = true;
+  // "No blood", "without pain", "no blood or mucus"
+  const none = new Set();
+  while ((m = take(new RegExp(` (?:no|without|without any|not any) (${T}(?: ${T})* (?:or|nor) ${T}|${T})(?= )`)))) m[1].split(' ').forEach(w => none.add(/^cramp/.test(w) ? 'pain' : w));
+  if (none.has('blood')) { pre.blood = 0; set.push('no blood'); }
+  if (none.has('mucus')) { pre.mucusLvl = 0; set.push('no mucus'); }
+  if (none.has('pain')) { pre.pain = 0; set.push('no pain'); }
+  if (none.has('urgency')) { pre.urgency = 0; set.push('no urgency'); }
+  if (none.has('gas')) set.push('no gas');
+  const LOT = 'a lot of|lots of|loads of|plenty of|heavy|too much|much', SOME = 'some|moderate', BIT = 'a little bit of|a little|little|a bit of|a small amount of|slight|small', TRACE = 'a trace of|traces of|trace';
+  const size = w => (!w ? 0 : new RegExp(`^(?:${LOT})$`).test(w) ? 4 : new RegExp(`^(?:${SOME})$`).test(w) ? 3 : new RegExp(`^(?:${BIT})$`).test(w) ? 2 : 1);
+  const how = `(?:(${LOT}|${SOME}|${BIT}|${TRACE}) )?`;
+  // Stool type
+  if ((m = take(/ type (\d+(?:\.\d+)?|for|to|too)(?= )/))) {
+    const n = { for: 4, to: 2, too: 2 }[m[1]] || Number(m[1]);
+    if (Number.isInteger(n) && n >= 1 && n <= 7) { pre.bristol = n; set.push(`stool type ${n}`); } else ask.push('Stool type goes from 1 to 7. Choose one.');
+  } else if (take(/ (?:watery|liquid|all liquid)(?= )/)) { pre.bristol = 7; set.push('stool type 7, watery'); take(/ (?:loose|diarrhea|diarrhoea)(?= )/); }
+  else if (take(/ (?:loose|mushy|diarrhea|diarrhoea)(?= )/)) { pre.bristol = 6; set.push('stool type 6'); ask.push('Stool type: you said it was loose, so I set 6. Choose 7 if it was all liquid.'); }
+  else if (take(/ (?:hard|lumpy|normal|soft|formed|solid)(?= )/)) ask.push('Stool type: choose the closest one.');
+  // Blood
+  if ((m = take(/ (?:mostly|all|mainly|only) blood(?= )/))) { pre.blood = 3; set.push('mostly blood'); }
+  else if ((m = take(new RegExp(` ${how}(?:(?:streaks?|spots?|specks?) of blood|blood (?:streaks?|spots?|specks?)|blood streaked)(?= )`)))) { pre.blood = 1; if (size(m[1])) pre.bloodAmt = size(m[1]); set.push(`blood: streaks${size(m[1]) ? ` (${AMOUNT[size(m[1])].toLowerCase()})` : ''}`); }
+  else if ((m = take(new RegExp(` ${how}(?:(?:visible|bright|fresh|dark|red) )*(?:blood|bloody|bleeding)(?= )`)))) {
+    pre.blood = size(m[1]) === 1 ? 1 : 2; if (size(m[1])) pre.bloodAmt = size(m[1]);
+    set.push(`blood: ${BLOOD[pre.blood].toLowerCase()}${size(m[1]) ? ` (${AMOUNT[size(m[1])].toLowerCase()})` : ''}`);
+    ask.push(`Blood: I set ${BLOOD[pre.blood]}. Change it if another level fits better.`);
+  }
+  // Mucus
+  if ((m = take(new RegExp(` (?:streaks? of mucus|mucus streaks?)(?= )`)))) { pre.mucusLvl = 1; set.push('mucus: streaks'); }
+  else if ((m = take(new RegExp(` ${how}mucus(?= )`)))) { pre.mucusLvl = size(m[1]) === 4 ? 3 : 2; set.push(`mucus: ${MUCUS[pre.mucusLvl].toLowerCase()}`); if (pre.mucusLvl === 2) ask.push('Mucus: I set Visible. Change it if another level fits better.'); }
+  // Pain: only a number is filled in. "Mild" or "bad" is left for the person to rate.
+  const P = '(?:(?:belly|stomach|tummy|abdominal|abdomen) )?(?:pain|cramps|cramping|cramp)', askPain = 'Pain: set the slider from 0 to 10.';
+  if ((m = take(new RegExp(` ${P}(?: (?:level|score|of|is|was|at|about))* (\\d+(?:\\.\\d+)?)(?: out of 10)?( (?:to|or) \\d+)?(?= )`))) || (m = take(new RegExp(` (\\d+(?:\\.\\d+)?) out of 10( )?(?:of )?${P}(?= )`)))) {
+    const n = Number(m[1]);
+    if (Number.isInteger(n) && n <= 10 && !(m[2] || '').trim()) { pre.pain = n; set.push(`pain ${n} out of 10`); } else ask.push(askPain);
+  } else if ((m = take(new RegExp(` ${P}(?: (?:level|score))? (for|to|too)(?= (?:and |with |but |$)| $)`)))) {
+    // "Pain four" is often heard as "pain for".
+    pre.pain = m[1] === 'for' ? 4 : 2; set.push(`pain ${pre.pain} out of 10`); ask.push(`Pain: I heard “${m[1]}” and took it as ${pre.pain}.`);
+  } else if (take(new RegExp(` (?:(?:${LOT}|${SOME}|${BIT}|mild|severe|bad|strong|sharp|very|really) )*(?:${P}|painful|crampy)(?= )`))) ask.push(askPain);
+  // Urgency
+  if (take(/ (?:(?:had |an |i )*accident|didnt make it)(?= )/)) { pre.urgency = 3; set.push('urgency: accident'); }
+  else if (take(/ (?:not urgent|could wait)(?= )/)) { pre.urgency = 0; set.push('no urgency'); }
+  else if (take(/ (?:(?:had to go )?(?:right away|immediately|straight away)|could ?(?:not|nt) (?:wait|hold it)|very urgent|extremely urgent|barely made it)(?= )/)) { pre.urgency = 2; set.push('urgency: had to go right away'); take(/ (?:urgent|urgency)(?= )/); }
+  else if (take(/ (?:(?:had to |i )*(?:hurry|hurried|rush|rushed))(?= )/)) { pre.urgency = 1; set.push('urgency: had to hurry'); take(/ (?:urgent|urgency)(?= )/); }
+  else if (take(/ (?:urgent|urgently|urgency)(?= )/)) ask.push('Urgency: choose Had to hurry or Had to go right away.');
+  // Night, urge, gas
+  if (take(/ (?:it )?(?:woke me up|woke me|woke up)(?= )/)) { pre.night = true; set.push('woke you up'); }
+  if (take(/ (?:nothing came(?: out)?|just an urge|only an urge|urge)(?= )/)) { kind = 'urge'; set.push('nothing came'); }
+  else if (take(/ (?:just|only) gas(?= )/)) { kind = 'gas'; set.push('just gas'); }
+  else if (take(/ (?:passed |some |a lot of |lots of )*(?:gas|gassy)(?= )/)) { pre.gas = true; set.push('passed gas too'); }
+  if (take(/ (?:at|around) \d{1,2}(?: \d{2})?(?= )/)) timed = true;
+  if (timed) ask.push('Time: voice can\'t set it. Change it below if it wasn\'t now.');
+  return { pre, set, ask, kind, rest: s.replace(/ +/g, ' ') };
+}
+function parseVoice(text) {
+  let s = ' ' + text.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9. ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const has = re => re.test(s);
+  // A bathroom trip: read its details first, so "no blood" or "pain 4" isn't mistaken for something else.
+  const trip = has(BM_WORDS) ? parseBmVoice(s) : null;
+  if (trip) s = trip.rest;
+  if (has(/ (no|not|didnt|havent|dont|wasnt|never|remove|delete|undo|cancel|skip|skipped|forgot|missed) /)) return { no: 'I can only add entries by voice. Change or delete them on the screen.' };
+  if (has(/ yesterday| last night| tomorrow/)) return { no: 'Voice only logs things for right now. For another day, use the arrows next to the date.' };
+  const words = t => t.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean);
+  const meds = Object.values(D().meds).filter(m => medActiveOn(m, today()) && words(m.name).some(w => w.length >= 4 && !KIND_WORDS.has(w) && s.includes(` ${w} `)));
+  const hits = [];
+  if (has(/ water /)) hits.push('water');
+  if (trip) hits.push('bm');
+  if (has(/ (beer|beers|wine|wines|whisky|whiskey|alcohol|alcoholic) /)) hits.push('drinks');
+  if (has(/ (cigarette|cigarettes|smoked) /)) hits.push('cigs');
+  if (meds.length || has(/ (medicine|medicines|medication|medications|meds|tablet|tablets|pill|pills|dose) /)) hits.push('dose');
+  if (has(/ (meal|food|ate|eaten|breakfast|lunch|dinner|snack) /)) hits.push('meal');
+  if (has(/ nap /)) hits.push('nap'); else if (has(/ (sleep|slept) /)) hits.push('sleep');
+  if (has(/ (exercise|exercised|walk|walked|workout|yoga|run|ran|gym) /)) hits.push('ex');
+  if (has(/ (check in|checkin|symptoms|feeling) /)) hits.push('checkin');
+  if (!hits.length) return null;
+  if (hits.length > 1 || meds.length > 1) return { no: 'I heard more than one thing. Say one at a time.' };
+  const k = hits[0], nums = s.trim().split(' ').map(w => (/^\d+(\.\d+)?$/.test(w) ? Number(w) : ({ two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, half: 0.5, couple: 2, few: 99, several: 99, many: 99, dozen: 99, hundred: 99 }[w] ?? (/(teen|ty|eleven|twelve)$/.test(w) && /^(eleven|twelve|thir|four|fif|six|seven|eigh|nine|twen|for)/.test(w) ? 99 : null)))).filter(n => n != null);
+  if (nums.length > 1) return { no: 'I heard more than one number. Say one thing at a time.' };
+  const n = nums.length ? nums[0] : 1;
+  if (['water', 'drinks', 'cigs'].includes(k)) {
+    if (has(/ (ml|millilitres?|milliliters?|litres?|liters?|bottles?|oz|ounces?) /) || !Number.isInteger(n) || n < 1 || n > 10) return { no: 'I can add 1 to 10 whole glasses, drinks or cigarettes at a time.' };
+    return { k, n };
+  }
+  if (k === 'bm') {
+    // Any detail goes to the form, filled in, so it can be checked. Only a plain single trip gets the short question.
+    const many = n !== 1;
+    if (many) trip.ask.unshift('This form logs one trip. Log the others one by one.');
+    return many || trip.set.length || trip.ask.length ? { k, form: 'bm', trip } : { k };
+  }
+  if (k === 'dose') return meds.length && !nums.length ? { k, med: meds[0] } : { k, form: 'dose', med: meds[0] };
+  return { k, form: k };
+}
+const BM_WORDS = / (bathroom|toilet|loo|poo|poop|pooped|bowel|stool|stools|diarrhea|diarrhoea) /;
+const KIND_WORDS = new Set(['tablet', 'tablets', 'capsule', 'capsules', 'vitamin', 'vitamins', 'supplement', 'injection', 'oral', 'extended', 'release', 'acid', 'with', 'dose']);
+function voiceHeard(alts) {
+  // Use the first version of what was heard that makes sense.
+  let text = alts[0] || '', p = null;
+  for (const a of alts) { const r = parseVoice(a); if (r) { p = r; text = a; break; } }
+  if (!p) return voiceProblem(`I heard “${text}”. I can't log that by voice.`);
+  if (p.no) return voiceProblem(`I heard “${text}”. ${p.no}`);
+  const date = today();
+  if (S.date !== date || S.tab !== 'today') { S.date = date; S.followToday = true; S.tab = 'today'; S.tlKind = null; render(); }
+  if (p.form === 'dose') return sheetDose(date, p.med ? { medId: p.med.id, extra: true } : {});
+  if (p.trip) return sheetBm(date, null, p.trip.kind, { heard: text, pre: p.trip.pre, set: p.trip.set, ask: p.trip.ask });
+  if (p.form) return openNew(p.form, date);
+  const ask = (what, hint, save, foot = '') => openSheet({
+    title: 'Log this?',
+    body: `<p class="voice-text">${esc(what)}</p><p class="hint">I heard “${esc(text)}”.</p>${hint ? `<p class="hint">${hint}</p>` : ''}`,
+    saveLabel: 'Yes, log it', extraFoot: foot, onSave: save,
+  });
+  const undoLast = (k, n) => () => mutDay(date, d => { if (k === 'water') d.water = Math.max(0, (d.water || 0) - n); else d[k] = (d[k] || []).slice(0, -n); });
+  if (p.k === 'water') return ask(`${p.n} ${plural(p.n, 'glass', 'glasses')} of water`, '', () => { mutDay(date, d => { d.water = clamp((d.water || 0) + p.n, 0, 40); }); toast('Water added', 'Undo', undoLast('water', p.n)); });
+  if (p.k === 'drinks' || p.k === 'cigs') {
+    const u = p.k === 'drinks' ? ['alcoholic drink', 'alcoholic drinks'] : ['cigarette', 'cigarettes'];
+    return ask(`${p.n} ${plural(p.n, u[0], u[1])}`, '', () => { mutDay(date, d => { d[p.k] = (d[p.k] || []).concat(Array(p.n).fill(nowHM())).slice(0, 99); }); toast('Added', 'Undo', undoLast(p.k, p.n)); });
+  }
+  if (p.k === 'bm') {
+    const t = nowHM(), night = isNightTime(t, date);
+    return ask(`1 bathroom trip at ${fmtTime(t)}`, `No details are saved. ${scoreKind() === 'hbi' ? 'Stool type stays empty, so your score won\'t count it as loose' : 'Your score will count this trip as having no blood and no urgency'}.${night ? ' It is marked as a night trip.' : ''} If that\'s wrong, tap Add details.`, () => {
+      const id = uid();
+      upsertEntry(date, 'bm', { id, t, bristol: null, blood: 0, mucus: false, urgency: 0, pain: 0, night, note: '' });
+      toast('Bathroom trip logged', 'Undo', () => mutDay(date, d => { d.bm = d.bm.filter(x => x.id !== id); }));
+    }, '<button type="button" class="btn" data-act="voiceForm" data-kind="bm">Add details</button>');
+  }
+  // A medicine by name: today's nearest dose that isn't logged yet. If there is none, open the extra dose form.
+  const m = p.med, doses = getDay(date).doses || [], now = toMin(nowHM());
+  const slot = slotsFor(m, date).map(x => x.time).filter(x => !doses.some(d => d.medId === m.id && d.slot === x)).sort((a, b) => Math.abs(toMin(a) - now) - Math.abs(toMin(b) - now))[0];
+  if (!slot) return sheetDose(date, { medId: m.id, extra: true });
+  return ask(`${m.name}, ${fmtTime(slot)} dose`, `Marks it as taken now. ${esc(doseText(m, date) || '')}`, () => { takeDose(date, m.id, slot); if (m.form === 'injection') return false; });
+}
+
 /* ---------- toast ---------- */
 function toast(msg, actLabel, fn) {
   const el = $('#toast');
@@ -3626,6 +3949,7 @@ async function importFile(file) {
 
 /* ---------- actions ---------- */
 function openNew(kind, date = S.date) {
+  if (S.tlKind && S.tlKind !== kind) { S.tlKind = null; scheduleRender(); }
   if (kind === 'bm') return sheetBm(date);
   if (kind === 'meal') return sheetMeal(date);
   if (kind === 'dose') return sheetDose(date);
@@ -3639,10 +3963,24 @@ function openNew(kind, date = S.date) {
     return sheetSleep(date);
   }
 }
-function setDate(d) { S.date = d > today() ? today() : d; S.followToday = S.date === today(); render(); }
+function setDate(d) { S.tlKind = null; S.date = d > today() ? today() : d; S.followToday = S.date === today(); render(); }
 const A = {
   noop() {},
-  tab(el) { S.tab = el.dataset.tab; if (S.tab === 'today' && S.followToday) S.date = today(); render(); window.scrollTo(0, 0); },
+  tile(el) {
+    const k = el.dataset.kind;
+    if (k === 'dose') return goToCard('card-meds');
+    if (!tileHasEntries(k, S.date)) return openNew(k);
+    S.tlKind = k; render(); goToCard('card-timeline');
+  },
+  tlAll() { S.tlKind = null; render(); goToCard('card-timeline'); },
+  extraDose(el) { sheetDose(S.date, { medId: el.dataset.med, extra: true }); },
+  mic() { startVoice(); },
+  voiceAgain() { listen(); },
+  voiceForm(el) { openNew(el.dataset.kind, today()); },
+  dismissSheet() { requestCloseSheet(); },
+  keepEditing() { askDiscard(false); },
+  discardSheet() { closeSheet(); },
+  tab(el) { S.tlKind = null; S.tab = el.dataset.tab; if (S.tab === 'today' && S.followToday) S.date = today(); render(); window.scrollTo(0, 0); },
   prevDay() { setDate(addDays(S.date, -1)); },
   nextDay() { setDate(addDays(S.date, 1)); },
   goToday() { setDate(today()); },
@@ -3816,7 +4154,7 @@ const A = {
   addSym(el) { addCustomSymptom(el.closest('form')); },
   rmSym(el) { const st = D().settings; st.customSymptoms = (st.customSymptoms || []).filter(t => t !== el.dataset.tag); saveSettings(); render(); },
   rmTag(el) { const st = D().settings; st.customTags = (st.customTags || []).filter(t => t !== el.dataset.tag); saveSettings(); render(); },
-  openDay(el) { S.date = el.dataset.date; S.followToday = S.date === today(); S.tab = 'today'; render(); window.scrollTo(0, 0); },
+  openDay(el) { S.tlKind = null; S.date = el.dataset.date; S.followToday = S.date === today(); S.tab = 'today'; render(); window.scrollTo(0, 0); },
   month(el) {
     const [y, m] = S.histMonth.split('-').map(Number);
     const d = new Date(y, m - 1 + Number(el.dataset.d), 1);
@@ -3920,6 +4258,7 @@ document.addEventListener('change', e => {
     const st = D().settings;
     if (t.name === 'condition') st.condition = t.value;
     if (t.name === 'trackCycle') st.trackCycle = t.checked;
+    if (t.name === 'showMic') { st.showMic = t.checked; updateMic(false); }
     if (t.name === 'showAlcohol') st.showAlcohol = t.checked;
     if (t.name === 'showSmoking') st.showSmoking = t.checked;
     if (t.name === 'celebrate') st.celebrate = t.checked;
@@ -3936,7 +4275,7 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => { if (['settings-form', 'messages-form', 'reminders-form'].includes(e.target.id)) e.preventDefault(); });
 document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.key; if (k) S.open[k] = e.target.open; }, true);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && sheetCtx) closeSheet();
+  if (e.key === 'Escape' && sheetCtx && !sheetCtx.watcher) requestCloseSheet(true);
   const chart = e.target && e.target.closest && e.target.closest('.chart[tabindex]');
   if (chart && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); stepChart(chart, e.key); }
   if (e.key === 'Enter' && e.target && e.target.id === 'f-newtag') { e.preventDefault(); addCustomTag(e.target.closest('form')); }

@@ -6,6 +6,8 @@ Track your IBD: bathroom trips, symptoms, food (with carbs, protein, fat and fib
 
 No accounts and no server. Everything a person enters is stored in their own browser (IndexedDB) and never leaves their device. People back up by saving a file to Google Drive, iCloud Drive or Files.
 
+The installed app can also log simple things by voice on phones that support it. This is off until the person turns it on, because the browser's speech service (usually Google on Android) may receive their voice. `_headers` allows the microphone for this site only.
+
 ## Files
 
 | File | What it is |
