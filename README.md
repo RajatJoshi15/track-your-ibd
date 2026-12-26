@@ -2,7 +2,7 @@
 
 Live at <https://track-your-ibd.netlify.app>.
 
-The home screen is a month of coloured days with one-minute logs. It tracks bathroom trips, symptoms, food (with carbs, protein, fat and fibre ratings), water, sleep, exercise, medicines, vitamins and supplements, and (optionally) periods. It shows an estimated activity score, only on days where every part was answered, (SCCAI for ulcerative colitis, Harvey-Bradshaw for Crohn's) with charts in the Trends tab.
+The home screen is a month of coloured days. You log through the day with a tap, then finish the day at night to get its score. A day runs until 4 AM (this can be changed in Settings). It tracks bathroom trips, symptoms, food, water, sleep, exercise, medicines, vitamins and supplements, and (optionally) periods. It shows an estimated activity score, only on days that were finished (SCCAI for ulcerative colitis, Harvey-Bradshaw for Crohn's) with charts in the Trends tab.
 
 No accounts and no server. Everything a person enters is stored in their own browser (IndexedDB) and never leaves their device. People back up by saving a file to Google Drive, iCloud Drive or Files.
 
