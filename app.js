@@ -296,7 +296,8 @@ function normDay(d) {
 }
 // The day's check-ins combined: feeling and pain are averaged; an extra symptom counts if ticked in any check-in.
 function dayCheckin(day) {
-  const list = (day && day.checkins) || [];
+  const all = (day && day.checkins) || [], whole = all.find(c => c.quick);
+  const list = whole ? all.filter(c => !c.feel || !whole.at || c.t > whole.at) : all;
   if (!list.length) return null;
   const avg = k => { const v = list.map(c => c[k]).filter(x => typeof x === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const w = list.filter(c => c.weight != null).pop(), wb = avg('wellbeing');
@@ -318,10 +319,12 @@ function upsertEntry(date, list, entry) {
     if (i >= 0) d[list][i] = entry; else d[list].push(entry);
   });
 }
+function fewerTrips(d) { if (d.quick) { const n = Math.max(0, (d.quick.trips || 0) - 1); d.quick = Object.assign({}, d.quick, { trips: n, asked: Math.min(d.quick.asked ?? n, n), night: Math.min(d.quick.night || 0, n) }); } }
 function removeEntry(date, list, id, label) {
   let removed = null;
-  mutDay(date, d => { const i = d[list].findIndex(x => x.id === id); if (i >= 0) removed = d[list].splice(i, 1)[0]; });
-  if (removed) toast(`Deleted ${label || 'entry'}`, 'Undo', () => upsertEntry(date, list, removed));
+  const old = D().days[date] ? clone(D().days[date]) : null;
+  mutDay(date, d => { const i = d[list].findIndex(x => x.id === id); if (i >= 0) removed = d[list].splice(i, 1)[0]; if (removed && list === 'bm') fewerTrips(d); });
+  if (removed) toast(`Deleted ${label || 'entry'}`, 'Undo', () => putDay(date, old));
 }
 
 /* ---------- medicines ---------- */
@@ -1028,7 +1031,7 @@ function timeline(date) {
   if (pend && ((pend.date === addDays(date, 1) && toMin(pend.inBed) >= 900) || (pend.date === date && toMin(pend.inBed) < 900))) push(pend.inBed, 'sleep', 'Went to bed', 'Tap “I\'m awake” when you get up', `data-act="noop"`);
   if (day.quick) {
     const b = bmDay(day);
-    items.push({ m: -1, t: '', kind: 'bm', title: `${b.n} ${plural(b.n, 'bathroom trip', 'bathroom trips')} in all`, sub: esc([b.night ? `${b.night} at night` : '', QBLOOD_SAY[b.pts], b.urg ? URGENCY[b.urg].toLowerCase() : ''].filter(Boolean).join(' · ')), attrs: `data-act="quick" data-kind="log" data-date="${date}"`, rm: `data-act="rmQuick" data-date="${date}" aria-label="Delete this day's quick symptom log" title="Delete"` });
+    items.push({ m: -1, t: '', kind: 'bm', title: `${b.n} ${plural(b.n, 'bathroom trip', 'bathroom trips')} in all`, sub: esc([b.night ? `${b.night} at night` : '', b.bloodKnown ? QBLOOD_SAY[b.pts] : '', b.urg ? URGENCY[b.urg].toLowerCase() : ''].filter(Boolean).join(' · ')), attrs: `data-act="quick" data-kind="log" data-date="${date}"`, rm: `data-act="rmQuick" data-date="${date}" aria-label="Delete this day's quick symptom log" title="Delete"` });
   }
   for (const b of day.bm || []) {
     const bits = [];
@@ -1098,8 +1101,10 @@ function bmDay(day) {
   const loose = bm.filter(b => (b.bristol || 0) >= 6).length;
   // known: every answer the score needs was given. bloodKnown: we know whether there was blood that day.
   const all = f => bm.length > 0 && bm.every(f), hbi = scoreKind() === 'hbi';
-  if (!q) return { n: bm.length, night, urg, worst, pts, blood, loose, logged: bm.length > 0, quick: false, known: hbi ? all(b => b.bristol) : all(b => !b.tap && b.blood !== null && b.urgency !== null), bloodKnown: blood > 0 || all(b => !b.tap && b.blood !== null) };
-  return { n: Math.max(q.trips || 0, bm.filter(b => !b.tap).length), night: Math.max(q.night || 0, night), urg: Math.max(q.urg || 0, urg), worst: Math.max(worst, Math.min(q.blood || 0, 2)), pts: q.blood || pts, blood: q.blood || blood ? Math.max(1, blood) : 0, loose: Math.max(q.loose || 0, loose), logged: true, quick: true, known: !hbi || q.loose != null, bloodKnown: true };
+  if (!q) return { n: bm.length, open: 0, night, urg, worst, pts, blood, loose, logged: bm.length > 0, quick: false, known: hbi ? all(b => b.bristol) : all(b => !b.tap && b.blood !== null && b.urgency !== null), bloodKnown: blood > 0 || all(b => !b.tap && b.blood !== null) };
+  // asked: how many trips the blood and urgency answers cover. Trips after a "no trips" answer need answers of their own.
+  const n = Math.max(q.trips || 0, bm.filter(b => !b.tap).length), asked = q.asked ?? q.trips ?? 0, sure = !n || asked > 0;
+  return { n, open: Math.max(0, n - asked), night: Math.max(q.night || 0, night), urg: Math.max(q.urg || 0, urg), worst: Math.max(worst, Math.min(q.blood || 0, 2)), pts: Math.max(q.blood || 0, pts), blood: q.blood || blood ? Math.max(1, blood) : 0, loose: Math.max(q.loose || 0, loose), logged: true, quick: true, known: sure && (hbi ? q.loose != null : q.blood !== null && q.urg !== null), bloodKnown: (sure && q.blood !== null) || blood > 0 };
 }
 const QBLOOD = ['None', 'Only streaks', 'Visible on some trips', 'Visible on most trips'];
 const QBLOOD_SAY = ['no blood', 'streaks of blood', 'some blood', 'blood on most trips'];
@@ -1108,14 +1113,14 @@ const MEAL_ROWS = [['Breakfast', 'Breakfast'], ['Lunch', 'Lunch'], ['Dinner', 'D
 const mealRow = x => (x.type === 'Drink' || !MEAL_ROWS.some(r => r[0] === x.type) ? 'Snack' : x.type);
 function daySay(day) {
   const b = bmDay(day), ci = dayCheckin(day), out = [];
-  if (b.logged) out.push(`${b.n} ${plural(b.n, 'trip', 'trips')}`, b.n ? QBLOOD_SAY[b.pts] : '');
+  if (b.logged) out.push(b.n ? `${b.n} ${plural(b.n, 'trip', 'trips')}` : 'no trips', b.n && b.bloodKnown ? QBLOOD_SAY[b.pts] : '');
   if (ci && ci.wellbeing != null) out.push(`felt ${WELLBEING[ci.wellbeing].toLowerCase()}`);
   return out.filter(Boolean).join(', ');
 }
 function weekLead() {
   const avg = (from, to) => { const v = []; for (let i = from; i <= to; i++) { const s = dayScore(D().days[addDays(today(), -i)]); if (s) v.push(s.score); } return v; };
   const x = avg(0, 6), y = avg(7, 13), a = mean(x), b = mean(y), f = v => fmtNum(round1(v));
-  if (!x.length) return 'Log today to start filling in your month.';
+  if (!x.length) return 'Say how you feel and log your trips to fill in your month.';
   if (x.length < 3 || y.length < 3) return `Your average score this week is ${f(a)}. Log a few more days to compare weeks.`;
   return round1(a - b) <= -1 ? `<b>A calmer week.</b> Your average score is ${f(a)}, down from ${f(b)} the week before.` : round1(a - b) >= 1 ? `<b>A harder week.</b> Your average score is ${f(a)}, up from ${f(b)} the week before.` : `<b>A steady week.</b> Your average score is ${f(a)}, close to last week's ${f(b)}.`;
 }
@@ -1140,30 +1145,90 @@ function todayLine() {
   return `<button type="button" class="q-line" data-act="fullDay" aria-label="Today so far. ${esc(say)}. Open all details"><span class="q-line-cap"><b>Today</b>${last != null ? `<span>last trip ${fmtTime(fromMin(last))}</span>` : ''}</span><svg viewBox="0 0 380 ${Y + 29}" aria-hidden="true"><line class="rest" x1="6" x2="374" y1="${Y}" y2="${Y}"/><line class="past" x1="6" x2="${X(nowM)}" y1="${Y}" y2="${Y}"/>${up != null && up <= nowM && up > from ? `<line class="d-sleep" x1="${X(from)}" x2="${X(up)}" y1="${Y}" y2="${Y}"/>` : ''}${placed.map(d => `<circle class="d-${d.kind}" cx="${d.x}" cy="${d.row ? Y - 1 - d.row * 11 : Y}" r="${d.kind === 'trip' ? 7 : 5}"/>`).join('')}<circle class="now" cx="${X(nowM)}" cy="${Y}" r="3.5"/>${[[0, 'start'], [360, 'middle'], [720, 'middle'], [1080, 'middle']].map(([m, a]) => `<text x="${m ? X(m) : 2}" y="${Y + 25}" text-anchor="${a}">${esc(HOUR_FMT.format(new Date(2000, 0, 1, m / 60)))}</text>`).join('')}</svg></button>`;
 }
 const HOUR_FMT = new Intl.DateTimeFormat(undefined, { hour: 'numeric' });
+// ---------- the question card ----------
+// How you feel is asked at most four times a day, once in each part of it, and never between midnight and 5 AM.
+const FEEL_TIMES = [['morning', 300, 720], ['afternoon', 720, 1020], ['evening', 1020, 1260], ['night', 1260, 1440]];
+const feelTime = hm => { const m = toMin(hm), x = m == null ? null : FEEL_TIMES.find(([, a, b]) => m >= a && m < b); return x ? x[0] : null; };
+const feelSkipped = () => { const k = `${today()}|${feelTime(nowHM())}`; return S.feelSkip === k || (!SAMPLE && R.settings.feelSkip === k); };
+function feelDue(day) {
+  const now = feelTime(nowHM());
+  return !!now && !(day.checkins || []).some(c => c.wellbeing != null && feelTime(c.quick ? c.at : c.t) === now);
+}
+// What's left to ask today, in order. Blood and urgency come up only when there are trips they haven't been answered for.
+function askSteps(day) {
+  if (feelSkipped()) return [];
+  const b = bmDay(day), ci = dayCheckin(day), hbi = scoreKind() === 'hbi', due = feelDue(day), out = due ? ['feel'] : [];
+  if (!due && (!ci || ci.wellbeing == null)) return out;
+  const last = (day.checkins || []).filter(c => c.feel).pop();
+  if (hbi && (due || (last && last.pain == null))) out.push('pain');
+  if (b.n && (!b.known || (b.open && (due || S.askNow)))) out.push(...(hbi ? ['loose'] : S.askBlood != null ? ['urg'] : ['blood', 'urg']));
+  if (!b.n && !day.quick && toMin(nowHM()) >= 1020) out.push('none');
+  return out;
+}
+const MOUTHS = ['M15 27q8 9 16 0', 'M15.5 30h15', 'M15.5 31.5q7.5-3 15 0', 'M15.5 32.5q7.5-6 15 0', 'M15 33.5q8-9 16 0'];
+function askCard(day) {
+  const steps = askSteps(day), step = steps[0], b = bmDay(day), q = day.quick;
+  if (!step) { S.askDone = 0; return ''; }
+  const total = (S.askDone || 0) + steps.length, btn = (v, html, cls = '', label = '') => `<button type="button" class="${cls}" data-act="answer" data-k="${step}" data-v="${v}"${label ? ` aria-label="${label}"` : ''}>${html}</button>`;
+  const opts = (list, cur) => `<div class="ask-opts">${list.map((l, i) => btn(i, l, cur === i ? 'on' : '')).join('')}</div>`, nums = n => `<div class="ask-nums">${Array.from({ length: n + 1 }, (_, i) => btn(i, i)).join('')}</div>`;
+  const more = b.open ? `<p>${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered${b.open < b.n ? '. That answer is marked' : ''}.</p>` : '';
+  const [title, body] = {
+    feel: () => ['How do you feel right now?', `<div class="ask-faces">${WELLBEING.map((l, i) => btn(i, `<svg viewBox="8 12 30 26" aria-hidden="true"><path d="M16.5 17.5v1.5M29.5 17.5v1.5"/><path d="${MOUTHS[i]}"/></svg><span>${i === 1 ? 'Below par' : l}</span>`, '', l)).reverse().join('')}</div>`],
+    pain: () => ['How bad is belly pain?', nums(10)],
+    blood: () => ['Any blood today?', more + opts(['None', 'Only streaks', 'Some trips', 'Most trips'], q && b.open < b.n ? q.blood : null)],
+    urg: () => ['How urgent was the worst one?', opts(['I could wait', 'Had to hurry', 'Right away', 'Accident'], q && b.open < b.n ? q.urg : null)],
+    loose: () => ['How many were loose or watery?', more + nums(Math.min(b.n, 23))],
+    none: () => ['No bathroom trips today?', `<div class="ask-opts">${btn('0', 'None so far')}${btn('log', 'I forgot to log some')}</div>`],
+  }[step]();
+  return `<section class="ask" aria-labelledby="ask-q"><div class="ask-top"><h2 id="ask-q" tabindex="-1">${title}</h2><span>${total > 1 ? `${total - steps.length + 1} of ${total}` : ''}<button type="button" data-act="askLater">Not now</button></span></div>${body}</section>`;
+}
+// Once there's nothing to ask: the day's score, or what it still needs. Tapping it opens the full log.
+function dayCard(date, day, isToday) {
+  const sc = dayScore(day), b = bmDay(day), ci = dayCheckin(day), some = b.logged || !!ci;
+  const title = sc ? `${band(sc.score).label}${isToday ? ' so far today' : ''}` : some ? 'No score yet' : isToday ? 'Nothing logged yet' : 'Nothing logged';
+  const need = !some ? 'Tap to log this day.' : !ci || ci.wellbeing == null ? 'It needs how you feel. Tap to add it.' : !b.logged && isToday ? 'It shows after your first trip, or this evening.' : missingFor(day);
+  const sub = sc ? `${daySay(day)}${b.open ? `. ${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered` : ''}` : `${some && daySay(day) ? `${capFirst(daySay(day))}. ` : ''}${need}`;
+  return `<button type="button" class="ask ask-day ${sc ? `q-l${band(sc.score).i}` : ''}" data-act="quick" data-kind="log" data-date="${date}"><b>${sc ? sc.score : '–'}</b><span>${title}<small>${esc(sub)}</small></span><u>${some ? 'Change' : 'Log'}</u></button>`;
+}
+// The first seven days show as one week, so a new log doesn't open on an empty month.
+const firstDay = () => firstLogDate() || today(), inFirstWeek = () => daysBetween(firstDay(), today()) < 7;
+function startSteps() {
+  const days = Object.values(D().days), list = [
+    [days.some(d => (d.checkins || []).some(c => c.wellbeing != null)), 'Tap a face below', 'You\'re asked at most 4 times a day'],
+    [days.some(d => (d.bm || []).length || d.quick), 'Tap Trip each time you go', 'The time is saved for you'],
+    [Object.keys(D().meds).length > 0, 'Tap Medicine to add yours', 'Then tick them off each day'],
+  ];
+  return list.every(x => x[0]) ? '' : `<ol class="q-start">${list.map(([ok, t, sub], i) => `<li class="${ok ? 'ok' : ''}"><i>${ok ? icon('ok') : i + 1}</i><span>${t}<small>${ok ? 'Done' : sub}</small></span></li>`).join('')}</ol>`;
+}
 function viewHome() {
   const [y, mo] = S.histMonth.split('-').map(Number), first = new Date(y, mo - 1, 1), t = today(), atCurrent = S.histMonth >= t.slice(0, 7);
-  const cells = Array.from({ length: (first.getDay() + 6) % 7 }, () => '<span></span>');
-  for (let n = 1, c = new Date(y, mo, 0).getDate(); n <= c; n++) {
-    const date = `${S.histMonth}-${pad(n)}`, day = D().days[date], sc = dayScore(day), b = sc && band(sc.score), some = !sc && !!day && (bmDay(day).logged || !!dayCheckin(day));
+  const fresh = inFirstWeek(), week = fresh && S.homeView !== 'month';
+  const cells = week ? [] : Array.from({ length: (first.getDay() + 6) % 7 }, () => '<span></span>');
+  const dates = week ? Array.from({ length: 7 }, (_, i) => addDays(firstDay(), i)) : Array.from({ length: new Date(y, mo, 0).getDate() }, (_, i) => `${S.histMonth}-${pad(i + 1)}`);
+  for (const date of dates) {
+    const n = Number(date.slice(8)), day = D().days[date], sc = dayScore(day), b = sc && band(sc.score), some = !sc && !!day && (bmDay(day).logged || !!dayCheckin(day));
     const cls = `${date === t ? ' now' : ''}${date === S.date && date !== t ? ' sel' : ''}${S.fresh === date ? ' fill' : ''}`;
     cells.push(date > t ? `<span class="q-day ahead"><small>${n}</small></span>`
       : `<button type="button" class="q-day ${sc ? 'q-l' + b.i : some ? 'part' : 'none'}${cls}" data-act="pickDay" data-date="${date}" aria-pressed="${date === S.date}" aria-label="${esc(fmtDay(date))}: ${sc ? `score ${sc.score}, ${b.label}` : some ? 'partly logged, no score' : 'symptoms not logged'}${day && day.flagged ? ', flagged for your doctor' : ''}"><small>${n}</small>${sc ? `<span>${sc.score}</span>` : ''}${day && day.flagged ? `<em>${icon('flag')}</em>` : ''}</button>`);
   }
   S.fresh = null;
-  const date = S.date, isToday = date === t, day = getDay(date), sc = dayScore(day), sl = day.sleep && rel(day.sleep.inBed) != null ? day.sleep : null, nMeals = (day.meals || []).length;
+  const date = S.date, isToday = date === t, day = getDay(date), sl = day.sleep && rel(day.sleep.inBed) != null ? day.sleep : null, nMeals = (day.meals || []).length;
   const tile = (k, cls, label, sub) => `<button type="button" class="q-tile ${cls}" data-act="quick" data-kind="${k}" data-date="${date}"><i>${icon({ sleep: 'sleep', food: 'meal', meds: 'dose' }[k])}</i>${label}<small>${sub}</small></button>`, taps = isToday && atCurrent;
   // One tap adds a trip or a glass right now, so these two are for today only.
   const tap = (act, cls, ic, label, sub, say) => `<button type="button" class="q-tile ${cls}" data-act="${act}" aria-label="${say}. ${sub}"><i>${icon(ic)}<em>${icon('plus')}</em></i>${label}<small>${sub}</small></button>`;
   const inBed = sl ? (rel(sl.up || sl.wake) - rel(sl.inBed) + 1440) % 1440 : 0;
+  const arrows = `<div><button type="button" class="icon-btn" data-act="month" data-d="-1" aria-label="Previous month">${icon('left')}</button><button type="button" class="icon-btn" data-act="month" data-d="1" aria-label="Next month" ${atCurrent ? 'disabled' : ''}>${icon('right')}</button></div>`;
+  const toggle = `<div class="q-view" role="group" aria-label="View">${[['week', 'Week'], ['month', 'Month']].map(([k, l]) => `<button type="button" data-act="homeView" data-v="${k}" aria-pressed="${(k === 'week') === week}">${l}</button>`).join('')}</div>`;
+  const scored = dates.some(d => dayScore(D().days[d]));
   return `<div class="q-home">
-    <div class="q-head"><h1>${MONTH_FMT.format(first)}</h1><div><button type="button" class="icon-btn" data-act="month" data-d="-1" aria-label="Previous month">${icon('left')}</button><button type="button" class="icon-btn" data-act="month" data-d="1" aria-label="Next month" ${atCurrent ? 'disabled' : ''}>${icon('right')}</button></div></div>
-    <p class="q-say">${weekLead()}</p>
-    <div class="q-cal">${WEEKDAYS.map(w => `<span class="q-wd" aria-hidden="true">${String(w).slice(0, 1)}</span>`).join('')}${cells.join('')}</div>
+    <div><div class="q-head"><h1>${week ? 'Your first week' : MONTH_FMT.format(first)}</h1>${fresh ? toggle : arrows}</div>
+    <p class="q-say">${week && !scored ? 'Each day you log fills in with a colour.' : weekLead()}</p></div>
+    <div class="q-cal ${week ? 'week' : ''}">${(week ? dates.map(d => WEEKDAYS[(parseYmd(d).getDay() + 6) % 7]) : WEEKDAYS).map(w => `<span class="q-wd" aria-hidden="true">${String(w).slice(0, 1)}</span>`).join('')}${cells.join('')}</div>
     <div class="q-key">${['Low', 'Mild', 'Moderate', 'High'].map((l, i) => `<span class="q-l${i}"><i></i>${l}</span>`).join('')}<button type="button" class="q-more" data-act="fullDay" aria-label="All details for ${isToday ? 'today' : fmtDay(date)}">All details</button></div>
+    ${taps ? todayLine() : ''}${week ? startSteps() : ''}
     <div class="q-panel">
       ${isToday ? '' : `<div class="q-which"><span>${fmtDay(date)}</span><button type="button" data-act="backToday">Back to today</button></div>`}
-      ${taps ? todayLine() : ''}
-      <button type="button" class="q-cta" data-act="quick" data-kind="log" data-date="${date}"><span>${sc ? `${isToday ? 'Today: ' : ''}${sc.score}, ${band(sc.score).label.toLowerCase()}<small>${esc(daySay(day))}</small>` : `Log ${isToday ? 'today' : 'this day'}<small>${bmDay(day).logged ? `${bmDay(day).n} ${plural(bmDay(day).n, 'trip', 'trips')}${isToday ? ' so far' : ''}. Answer the rest for a score.` : dayCheckin(day) ? 'Add your bathroom trips for a score.' : 'About a minute'}</small>`}</span>${icon('go')}</button>
+      ${(taps && askCard(day)) || dayCard(date, day, isToday)}
       <div class="q-tiles ${taps ? 'five' : ''}">
         ${tile('sleep', 'd-sleep', 'Sleep', sl ? fmtDur(inBed) : isToday ? 'Add' : 'Not logged')}
         ${tile('food', 'd-meal', 'Food', nMeals ? `${nMeals} ${plural(nMeals, 'item', 'items')}` : (day.skipped || []).length ? 'Logged' : isToday ? 'Add' : 'Not logged')}
@@ -1235,7 +1300,7 @@ function openQuick(kind, date, chain = false) {
   if (kind === 'log') {
     const b = bmDay(day), ci = dayCheckin(day), taps = !day.quick && !ci && (day.bm || []).some(x => x.tap), done = !taps && (b.logged || !!ci), wakes = (day.sleep && day.sleep.wakes) || 0;
     q.askMeds = medsPending(date).length > 0;
-    q.v = done ? { trips: b.n, night: b.night, loose: b.loose, blood: b.bloodKnown ? b.pts : null, urg: b.quick || b.known ? b.urg : null, feel: ci ? ci.wellbeing : null, pain: ci && ci.pain != null ? Math.round(ci.pain) : null, extra: ci ? [...(ci.extra || [])] : [] }
+    q.v = done ? { trips: b.n, night: b.night, loose: b.loose, blood: b.bloodKnown ? b.pts : null, urg: b.quick ? (day.quick.urg === null ? null : b.urg) : b.known ? b.urg : null, feel: ci ? ci.wellbeing : null, pain: ci && ci.pain != null ? Math.round(ci.pain) : null, extra: ci ? [...(ci.extra || [])] : [] }
       : { trips: Math.max(b.n, wakes), night: Math.max(b.night, wakes), loose: taps ? b.loose : 0, blood: (taps && b.pts) || null, urg: (taps && b.urg) || null, feel: null, pain: null, extra: [] };
     q.wakes = done || taps ? 0 : wakes; q.taps = taps ? b.n : 0; q.isNew = !done;
   } else if (kind === 'food') {
@@ -1297,7 +1362,7 @@ function drawQuick(head) {
     },
     blood: () => h('Any blood?') + qOpts('blood', QBLOOD, v.blood),
     urg: () => h('How urgent was the worst one?') + qOpts('urg', ['I could wait', 'I had to hurry', 'I had to go right away', 'I had an accident'], v.urg),
-    feel: () => h('How did you feel overall?') + qOpts('feel', WELLBEING, v.feel),
+    feel: () => h('How did you feel overall?') + `<div class="q-opts">${WELLBEING.map((l, i) => qb('feel', i, `q-opt q-l${Math.min(i, 3)}`, `<i></i>${l}`, `aria-pressed="${v.feel === i}"`)).reverse().join('')}</div>`,
     pain: () => `${h('How bad was belly pain?', 'Tap No pain, or move the slider.')}<div class="q-pain ${v.pain == null ? 'unset' : ''}"><output id="q-pv">${v.pain ?? '–'}</output><input type="range" id="q-pain" min="0" max="10" step="1" value="${v.pain ?? 0}" aria-label="Belly pain from 0 to 10"${v.pain == null ? ' aria-valuetext="Not answered"' : ''}><div><span>0, none</span><span>10, worst</span></div></div><div class="q-foot">${v.pain ? qNext('Next') : qb('nopain', '', 'q-next', 'No pain')}</div>`,
     meds: () => {
       if (q.kind === 'meds') return medsScreen(h);
@@ -1377,9 +1442,9 @@ function saveQuick() {
   if (q.kind === 'log') {
     if (!v.trips) Object.assign(v, { night: 0, loose: 0, blood: 0, urg: 0 });
     mutDay(date, d => {
-      d.quick = { trips: v.trips, night: v.night, blood: v.blood, urg: v.urg };
+      d.quick = { trips: v.trips, asked: v.trips, night: v.night, blood: v.blood, urg: v.urg };
       if (scoreKind() === 'hbi') d.quick.loose = v.loose;
-      d.checkins = d.checkins.filter(c => c.id !== 'quick').concat({ id: 'quick', quick: true, t: null, wellbeing: v.feel, pain: v.pain, extra: v.extra });
+      d.checkins = d.checkins.filter(c => c.id !== 'quick').concat({ id: 'quick', quick: true, t: null, at: date === today() ? nowHM() : '23:59', wellbeing: v.feel, pain: v.pain, extra: v.extra });
       if (v.missed === false) for (const x of medsPending(date)) d.doses.push(quickDose(date, x.m, x.time, 'taken'));
     });
     S.missed = v.missed ? date : null;
@@ -1739,7 +1804,7 @@ function printSummary() {
 
 /* ---------- check-in reminders ---------- */
 // The app can't wake itself up while closed, so reminders are daily events in the person's own calendar.
-// The event links back to the app with ?checkin, which opens a new check-in.
+// The event links back to the app with ?checkin, which shows the question card.
 const REMINDER_TITLE = 'IBD Tracker check-in';
 const appLink = () => new URL('./?checkin', location.href).href;
 const reminderText = () => `Time for a quick check-in. Open IBD Tracker: ${appLink()}`;
@@ -2837,7 +2902,10 @@ function sheetBm(date, entry, kind = 'bm') {
         if (amt('watery') != null) x.watery = amt('watery');
       }
       mutDay(date, d => {
+        const was = d.bm.some(y => y.id === e.id), total = bmDay(d).n;
         for (const k of Object.values(BM_LIST)) d[k] = d[k].filter(y => y.id !== e.id);
+        if (d.quick && !was && what === 'bm') { const full = x.blood != null && x.urgency != null, asked = d.quick.asked ?? d.quick.trips; d.quick = Object.assign({}, d.quick, { trips: total + 1, asked: asked + (full ? 1 : 0) }); }
+        if (was && what !== 'bm') fewerTrips(d);
         d[BM_LIST[what]].push(x);
       });
       if (!entry) toast({ bm: 'Bathroom trip logged', urge: 'Urge logged. It isn\'t counted as a trip.', gas: 'Gas logged. It isn\'t counted as a trip.' }[what]);
@@ -3363,7 +3431,7 @@ function sheetCheckin(date, entry) {
     title: entry ? 'Edit check-in' : list.length ? 'Another check-in' : 'Daily check-in',
     body: `${timeWheel('t', 'Time', e.t)}
       ${list.length && !entry ? `<p class="hint">You've checked in ${list.length} ${plural(list.length, 'time', 'times')} today. The day's score uses the average of your check-ins.</p>` : ''}
-      ${group('Overall, how have you felt today?', seg('wellbeing', WELLBEING, e.wellbeing))}
+      ${group('Overall, how have you felt today?', seg('wellbeing', WELLBEING.slice().reverse(), e.wellbeing, { values: WELLBEING.map((l, i) => i).reverse() }))}
       ${optSlider('pain', 'Belly pain', e.pain, 'None', 'Worst', 0, 10)}
       ${optSlider('fatigue', 'Tiredness', e.fatigue, 'None', 'Exhausted', 0, 10)}
       ${group('Bloating', seg('bloating', SEVERITY, e.bloating))}
@@ -3376,6 +3444,7 @@ function sheetCheckin(date, entry) {
     onSave: fd => {
       const x = { id: e.id, t: fd.get('t'), wellbeing: given(fd, 'wellbeing'), pain: given(fd, 'pain'), fatigue: given(fd, 'fatigue'), stress10: fd.get('stress10') ? Number(fd.get('stress10')) : null, mood10: fd.get('mood10') ? Number(fd.get('mood10')) : null, bloating: given(fd, 'bloating'), nausea: given(fd, 'nausea'), extra: fd.getAll('extra'), weight: num(fd.get('weight')), weightUnit: wu, note: (fd.get('note') || '').trim() };
       if (e.tenesmus) x.tenesmus = true;
+      if (e.feel) x.feel = true;
       upsertEntry(date, 'checkins', x);
       if (!entry) toast(list.length ? 'Check-in added' : 'Check-in saved');
     },
@@ -3763,7 +3832,7 @@ async function exportCsv() {
     const date = d.date;
     if (d.sleep) { const c = sleepCalc(date, d.sleep); add(date, d.sleep.wake, 'Sleep', 'Night', c ? `${fmtDur(c.inBedDur)} in bed` : '', [`In bed ${d.sleep.inBed}`, d.sleep.noLat ? '' : `asleep ${d.sleep.asleep}`, `woke ${d.sleep.wake}`, d.sleep.quality != null ? `quality ${d.sleep.quality}/5` : '', out10('woke up feeling', morningScore(d.sleep)), c ? `bathroom trips ${c.trips}` : '', d.sleep.pain != null ? `woke from pain ${d.sleep.pain}` : '', d.sleep.other != null ? `other ${d.sleep.other}` : '', (d.sleep.factors || []).map(sleepFactorLabel).join(', ')].filter(Boolean).join('; '), d.sleep.note); }
     for (const x of d.naps || []) add(date, x.t, 'Nap', 'Nap', `${x.mins} min`, '', x.note);
-    if (d.quick) { const b = bmDay(d); add(date, '', 'Bathroom, whole day', `${b.n} ${plural(b.n, 'trip', 'trips')}`, '', `${b.night} at night; ${QBLOOD_SAY[b.pts]}; worst urgency: ${URGENCY[b.urg]}`, ''); }
+    if (d.quick) { const b = bmDay(d); add(date, '', 'Bathroom, whole day', `${b.n} ${plural(b.n, 'trip', 'trips')}`, '', [`${b.night} at night`, b.bloodKnown ? QBLOOD_SAY[b.pts] : '', d.quick.urg !== null ? `worst urgency: ${URGENCY[b.urg]}` : ''].filter(Boolean).join('; '), ''); }
     for (const b of d.bm || []) add(date, b.t, 'Bathroom', b.tap ? 'Trip' : b.bristol ? `Bristol type ${b.bristol}` : 'Trip', '', b.tap ? 'Details not recorded' : `${b.blood == null ? '' : `Blood: ${BLOOD[b.blood]}`}${b.bloodAmt ? ` (${AMOUNT[b.bloodAmt].toLowerCase()})` : ''}${b.mucus ? `; mucus: ${MUCUS[mucusLevel(b)].toLowerCase()}` : ''}${b.watery != null ? `; ${WATERY[b.watery].toLowerCase()}` : ''}${b.gas ? '; passed gas too' : ''}${b.urgency == null ? '' : `; urgency: ${URGENCY[b.urgency]}`}${b.pain == null ? '' : `; pain ${b.pain}/10`}${b.night ? '; at night' : ''}`, b.note);
     for (const x of d.meals || []) add(date, x.t, 'Meal', x.desc, x.portion || '', [x.type, ...MACROS.map(([k, l]) => out10(l.toLowerCase(), x[k])), (x.tags || []).length ? `tags: ${x.tags.map(tagLabel).join(', ')}` : ''].filter(Boolean).join('; '), x.note);
     for (const x of d.doses || []) { const m = meds[x.medId]; add(date, x.t, m ? KINDS[m.kind] : 'Medicine', m ? m.name : x.name, x.amount != null ? `${x.amount} ${x.unit || ''}` : '', x.status === 'taken' ? `Taken${x.slot ? ` (scheduled ${x.slot})` : ''}${x.why ? `; for: ${x.why}` : ''}${x.site ? `; site: ${x.site}` : ''}` : `Skipped: ${x.reason || ''}`, x.note); }
@@ -3862,6 +3931,32 @@ const A = {
   q(el) { quickAct(el); },
   pickDay(el) { S.date = el.dataset.date; S.followToday = S.date === today(); render(); const b = document.querySelector(`.q-day[data-date="${S.date}"]`); if (b) b.focus({ preventScroll: true }); },
   backToday() { S.date = today(); S.followToday = true; S.histMonth = today().slice(0, 7); render(); },
+  homeView(el) { S.homeView = el.dataset.v; S.histMonth = today().slice(0, 7); render(); const b = document.querySelector(`[data-act="homeView"][data-v="${el.dataset.v}"]`); if (b) b.focus({ preventScroll: true }); },
+  askLater() { S.feelSkip = `${today()}|${feelTime(nowHM())}`; S.askNow = false; S.askBlood = null; if (!SAMPLE) { R.settings.feelSkip = S.feelSkip; saveSettings(); Store.flush(); } render(); },
+  answer(el) {
+    if (S.askBusy) return; // the tapped answer shows for a moment before the next question
+    const k = el.dataset.k, v = Number(el.dataset.v), date = today(), old = D().days[date] ? clone(D().days[date]) : null;
+    if (el.dataset.v === 'log') return openQuick('log', date);
+    S.askBusy = true;
+    el.parentElement.querySelectorAll('.on').forEach(x => x.classList.remove('on')); el.classList.add('on');
+    setTimeout(() => {
+      S.askBusy = false; S.askDone = (S.askDone || 0) + 1;
+      const undo = () => { S.askNow = false; S.askBlood = null; S.askDone = 0; putDay(date, old); }, given = { night: bmDay(old).night };
+      if (k === 'feel') { S.askNow = true; S.askBlood = null; mutDay(date, d => { d.checkins.push({ id: uid(), feel: true, t: nowHM(), wellbeing: v, pain: null, extra: [] }); }); toast(`Saved: ${WELLBEING[v].toLowerCase()}`, 'Undo', undo); }
+      if (k === 'pain') { mutDay(date, d => { d.checkins.filter(c => c.feel).pop().pain = v; }); toast(`Saved: pain ${v} out of 10`, 'Undo', undo); }
+      if (k === 'blood') { S.askBlood = v; render(); }
+      if (k === 'urg') {
+        const blood = S.askBlood;
+        S.askBlood = null; S.askNow = false; S.fresh = date;
+        mutDay(date, d => { const n = bmDay(d).n; d.quick = Object.assign({}, d.quick, given, { trips: n, asked: n, blood, urg: v }); });
+        toast('Saved', 'Undo', undo);
+      }
+      if (k === 'loose') { S.askNow = false; S.fresh = date; mutDay(date, d => { const n = bmDay(d).n; d.quick = Object.assign({ blood: null, urg: null }, d.quick, given, { trips: n, asked: n, loose: Math.min(v, n) }); }); toast('Saved', 'Undo', undo); }
+      if (k === 'none') { S.fresh = date; mutDay(date, d => { d.quick = { trips: 0, asked: 0, night: 0, blood: 0, urg: 0, loose: 0 }; }); toast('Saved: no trips so far', 'Undo', undo); }
+      Store.flush();
+      requestAnimationFrame(() => requestAnimationFrame(() => { const f = $('#ask-q') || $('.ask-day'); if (f) f.focus({ preventScroll: true }); }));
+    }, 280);
+  },
   tapTrip() {
     if (S.tapAt && Date.now() - S.tapAt < 900) return; // a shaky double tap counts once
     S.tapAt = Date.now();
@@ -3869,7 +3964,7 @@ const A = {
     mutDay(date, d => {
       const n = bmDay(d).n;
       d.bm.push({ id, t, tap: true, bristol: null, night: isNightTime(t, date), note: '' });
-      if (d.quick) d.quick.trips = n + 1; // the day was already logged: add this one to its total
+      if (d.quick) d.quick = Object.assign({ asked: d.quick.trips }, d.quick, { trips: n + 1 }); // already answered: add this one to the total
     });
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { /* not supported */ }
     toast(`Trip logged at ${fmtTime(t)}`, 'Undo', () => putDay(date, old), 'Add details', () => { const b = findEntry(date, 'bm', id); if (b) sheetBm(date, b); });
@@ -4205,7 +4300,8 @@ window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTi
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') Store.flushAll();
-  else if (S.followToday && S.date !== today()) { S.date = today(); render(); }
+  else if (S.followToday && S.date !== today()) { S.date = today(); S.askNow = false; S.askBlood = null; if (S.tab === 'today') S.histMonth = today().slice(0, 7); render(); }
+  else if (S.ready && S.tab === 'today' && !S.q && !S.askBusy) render();
 });
 window.addEventListener('pagehide', () => Store.flushAll());
 
@@ -4233,14 +4329,13 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/^(l
 
 /* ---------- boot ---------- */
 render();
-// A calendar reminder opens the app with ?checkin: start a new check-in for today.
+// A calendar reminder opens the app with ?checkin: show the question card, even if it was put off earlier.
 Store.init().then(() => {
   let want = false;
   try { want = new URLSearchParams(location.search).has('checkin'); } catch (e) { /* ignore */ }
   if (!want) return;
   try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
   if (!R.settings.started || SAMPLE) return;
-  S.tab = 'today'; S.date = today(); render();
-  openQuick('log', today());
+  S.feelSkip = null; R.settings.feelSkip = null; S.tab = 'today'; S.date = today(); render();
 });
 })();

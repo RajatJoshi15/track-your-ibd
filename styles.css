@@ -772,12 +772,14 @@ input[type="text"], input[type="number"], input[type="time"], input[type="date"]
 @media (min-width: 700px) { .grab { display: none; } .sheet-head { touch-action: auto; } }
 
 /* ---------- home: the month ---------- */
-body.home main { padding-bottom: 0; }
-.q-home { display: flex; flex-direction: column; gap: 12px; max-width: 480px; margin: 0 auto; min-height: 100vh; min-height: calc(100dvh - env(safe-area-inset-top, 0px)); padding-top: 14px; }
+body.home main { display: flex; flex-direction: column; min-height: 100vh; min-height: calc(100dvh - env(safe-area-inset-top, 0px)); padding-bottom: 0; }
+/* on the home screen, messages show at the top so they never cover the buttons you're about to tap */
+body.home:not(.sheet-open) #toast { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; }
+.q-home { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; flex: 1; width: 100%; max-width: 480px; margin: 0 auto; padding-top: 14px; }
 .q-head { display: flex; align-items: center; justify-content: space-between; }
 .q-head h1 { font-size: 1.75rem; font-weight: 900; line-height: 1.1; letter-spacing: -.01em; }
 .q-head > div { display: flex; }
-.q-say { font-size: 1.0625rem; line-height: 1.35; margin: 0; }
+.q-say { font-size: 1.0625rem; line-height: 1.35; margin: 8px 0 0; }
 .q-say b { font-weight: 800; }
 .q-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .q-wd { text-align: center; font-size: 0.8125rem; font-weight: 700; color: var(--muted); }
@@ -794,12 +796,10 @@ body.home main { padding-bottom: 0; }
 @keyframes q-fill { from { transform: scale(.35); } to { transform: none; } }
 .q-key { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 0.8125rem; font-weight: 700; color: var(--muted); }
 .q-key span { display: inline-flex; align-items: center; gap: 6px; } .q-key i { width: 12px; height: 12px; border-radius: 4px; background: var(--qb); }
-.q-panel { position: sticky; bottom: 0; margin: auto calc(-1 * var(--gutter)) 0; padding: 10px var(--gutter) calc(var(--navh, 62px) + 22px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 10px; background: var(--bg); }
+.q-panel { padding-bottom: calc(var(--navh, 62px) + 22px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 16px; }
 .q-which { display: flex; align-items: center; justify-content: space-between; font-weight: 800; }
 .q-which button, .q-more { min-height: 36px; border: 0; background: none; font-size: 0.875rem; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .q-more { margin-left: auto; padding: 0; color: var(--ink); }
-.q-cta { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 62px; padding: 8px 18px 8px 24px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); text-align: left; font-size: 1.125rem; font-weight: 900; line-height: 1.15; }
-.q-cta small { display: block; margin-top: 2px; font-size: 0.8125rem; font-weight: 600; }
 .q-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding-top: 2px; } .q-tiles.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .q-tile { display: grid; justify-items: center; align-content: start; min-height: 86px; padding: 0; border: 0; background: none; color: var(--ink); text-align: center; font-size: 0.875rem; font-weight: 800; line-height: 1.2; }
 .q-tile i { position: relative; display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 4px; border-radius: 50%; background: color-mix(in srgb, var(--dot) 24%, var(--surface)); color: color-mix(in srgb, var(--dot) 48%, var(--ink)); } .q-tile .ic { width: 23px; height: 23px; }
@@ -814,7 +814,26 @@ body.home main { padding-bottom: 0; }
 .q-line-cap { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); } .q-line-cap b { font-weight: 800; color: var(--ink); }
 .q-line svg { display: block; width: 100%; overflow: visible; } .q-line line { stroke-width: 3; stroke-linecap: round; } .q-line .rest { stroke: var(--line); } .q-line .past { stroke: var(--control-line); opacity: .55; } .q-line line.d-sleep { stroke: var(--dot); stroke-width: 6; }
 .q-line circle { fill: var(--dot); stroke: var(--bg); stroke-width: 1.5; } .q-line .now { fill: var(--bg); stroke: var(--ink); stroke-width: 2; } .q-line text { font-size: 11.5px; font-weight: 600; fill: var(--muted); }
-@media (min-width: 960px) { .q-home { min-height: 100vh; } .q-panel { bottom: 0; padding-bottom: 20px; } }
+@media (min-width: 960px) { .q-home { justify-content: flex-start; gap: 22px; } .q-panel { padding-bottom: 20px; } }
+
+/* the question card, and the day's score once it's answered */
+.ask { padding: 14px 14px 12px; border-radius: 24px; background: var(--surface); }
+.ask-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 4px 8px; } .ask-top h2 { margin: 0; font-size: 1.125rem; font-weight: 800; line-height: 1.25; outline: none; }
+.ask-top span { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; color: var(--muted); } .ask-top button { min-height: 36px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.ask p { margin: 0 4px 10px; font-size: 0.8125rem; color: var(--muted); }
+.ask-faces { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 -6px; }
+.ask-faces button { min-height: 84px; padding: 8px 0; border: 0; background: none; color: var(--ink); text-align: center; font-size: 0.8125rem; font-weight: 700; line-height: 1.2; }
+.ask-faces svg { display: block; width: 50px; height: 43px; margin: 0 auto 7px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.ask-faces .on { color: var(--accent); } .ask-faces .on span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.ask-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .ask-nums { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.ask-opts button, .ask-nums button { min-height: 46px; padding: 6px 8px; border: 0; border-radius: 16px; background: var(--accent-soft); color: var(--ink); font-size: 0.9375rem; font-weight: 800; } .ask-opts .on, .ask-nums .on { background: var(--accent); color: var(--accent-ink); }
+.ask-day { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border: 0; color: var(--ink); text-align: left; } .ask-day b { display: grid; place-items: center; flex: none; min-width: 46px; height: 46px; border-radius: 14px; background: var(--qb, var(--accent-soft)); color: var(--qf, var(--muted)); font-size: 1.375rem; font-weight: 900; }
+.ask-day span { flex: 1; font-size: 1.0625rem; font-weight: 800; line-height: 1.25; } .ask-day small { display: block; margin-top: 2px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); } .ask-day u { font-size: 0.875rem; font-weight: 700; text-underline-offset: 3px; }
+/* a new log's first week */
+.q-view { gap: 4px; padding: 4px; border-radius: 99px; background: var(--surface); } .q-view button { min-height: 36px; padding: 4px 14px; border: 0; border-radius: 99px; background: none; color: var(--muted); font-size: 0.8125rem; font-weight: 800; } .q-view [aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); }
+.q-cal.week .q-day.ahead { height: clamp(2.75rem, 11.4vw, 3.6rem); box-shadow: inset 0 0 0 1.5px var(--line); opacity: 1; }
+.q-start { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; } .q-start li { display: flex; align-items: center; gap: 12px; font-size: 0.9375rem; font-weight: 700; line-height: 1.25; } .q-start small { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.q-start i { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); font-style: normal; font-size: 0.8125rem; font-weight: 900; } .q-start i .ic { width: 16px; height: 16px; } .q-start .ok { color: var(--muted); }
 
 /* ---------- quick log screens ---------- */
 .quick-screen { position: fixed; inset: 0; z-index: 48; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); color: var(--ink); }
