@@ -2,11 +2,9 @@
 
 Live at <https://track-your-ibd.netlify.app>.
 
-Track your IBD: bathroom trips, symptoms, food (with carbs, protein, fat and fibre ratings), water, sleep, exercise, medicines, vitamins and supplements, and (optionally) periods. It shows an estimated activity score (SCCAI for ulcerative colitis, Harvey-Bradshaw for Crohn's) with charts in the Trends tab.
+The home screen is a month of coloured days with one-minute logs. It tracks bathroom trips, symptoms, food (with carbs, protein, fat and fibre ratings), water, sleep, exercise, medicines, vitamins and supplements, and (optionally) periods. It shows an estimated activity score, only on days where every part was answered, (SCCAI for ulcerative colitis, Harvey-Bradshaw for Crohn's) with charts in the Trends tab.
 
 No accounts and no server. Everything a person enters is stored in their own browser (IndexedDB) and never leaves their device. People back up by saving a file to Google Drive, iCloud Drive or Files.
-
-The installed app can also log simple things by voice on phones that support it. This is off until the person turns it on, because the browser's speech service (usually Google on Android) may receive their voice. `_headers` allows the microphone for this site only.
 
 ## Files
 
@@ -19,7 +17,7 @@ The installed app can also log simple things by voice on phones that support it.
 | `manifest.webmanifest` | Lets phones and computers install it as an app |
 | `sw.js` | Makes it work offline |
 | `_headers` | Security settings Netlify applies to the site |
-| `_redirects` | Keeps this README and `docs/` off the website |
+| `_redirects` | Keeps this README, `.git` and `Claude outputs` off the website |
 | `fonts/` | The Nunito font (SIL Open Font License, see `fonts/OFL.txt`) |
 | `icons/` | App icons |
 
