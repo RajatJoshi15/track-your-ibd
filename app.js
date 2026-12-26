@@ -302,7 +302,7 @@ function dayCheckin(day) {
   const avg = k => { const v = list.map(c => c[k]).filter(x => typeof x === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const w = list.filter(c => c.weight != null).pop(), wb = avg('wellbeing');
   const avgOf = f => { const v = list.map(f).filter(x => typeof x === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-  return { count: list.length, wellbeing: wb == null ? null : Math.round(wb), pain: avg('pain'), fatigue: avg('fatigue'), bloating: avg('bloating'), nausea: avg('nausea'), stress: avgOf(stressOf), mood: avgOf(moodOf), extra: [...new Set(list.flatMap(c => c.extra || []))], tenesmus: list.some(c => c.tenesmus), weight: w ? w.weight : null };
+  return { count: list.length, felt: list.filter(c => typeof c.wellbeing === 'number').length, wellbeing: wb == null ? null : Math.round(wb), pain: avg('pain'), fatigue: avg('fatigue'), bloating: avg('bloating'), nausea: avg('nausea'), stress: avgOf(stressOf), mood: avgOf(moodOf), extra: [...new Set(list.flatMap(c => c.extra || []))], tenesmus: list.some(c => c.tenesmus), weight: w ? w.weight : null };
 }
 function getDay(date) { return D().days[date] || blankDay(date); }
 function mutDay(date, fn) {
@@ -1111,12 +1111,6 @@ const QBLOOD_SAY = ['no blood', 'streaks of blood', 'some blood', 'blood on most
 const QUAL = ['Badly', 'Poorly', 'OK', 'Well', 'Great'];
 const MEAL_ROWS = [['Breakfast', 'Breakfast'], ['Lunch', 'Lunch'], ['Dinner', 'Dinner'], ['Snack', 'Snacks and drinks']];
 const mealRow = x => (x.type === 'Drink' || !MEAL_ROWS.some(r => r[0] === x.type) ? 'Snack' : x.type);
-function daySay(day) {
-  const b = bmDay(day), ci = dayCheckin(day), out = [];
-  if (b.logged) out.push(b.n ? `${b.n} ${plural(b.n, 'trip', 'trips')}` : 'no trips', b.n && b.bloodKnown ? QBLOOD_SAY[b.pts] : '');
-  if (ci && ci.wellbeing != null) out.push(`felt ${WELLBEING[ci.wellbeing].toLowerCase()}`);
-  return out.filter(Boolean).join(', ');
-}
 function weekLead() {
   const avg = (from, to) => { const v = []; for (let i = from; i <= to; i++) { const s = dayScore(D().days[addDays(today(), -i)]); if (s) v.push(s.score); } return v; };
   const x = avg(0, 6), y = avg(7, 13), a = mean(x), b = mean(y), f = v => fmtNum(round1(v));
@@ -1166,6 +1160,7 @@ function askSteps(day) {
   return out;
 }
 const MOUTHS = ['M15 27q8 9 16 0', 'M15.5 30h15', 'M15.5 31.5q7.5-3 15 0', 'M15.5 32.5q7.5-6 15 0', 'M15 33.5q8-9 16 0'];
+const faceSvg = i => `<svg class="face" viewBox="8 12 30 26" aria-hidden="true"><path d="M16.5 17.5v1.5M29.5 17.5v1.5"/><path d="${MOUTHS[i]}"/></svg>`;
 function askCard(day) {
   const steps = askSteps(day), step = steps[0], b = bmDay(day), q = day.quick;
   if (!step) { S.askDone = 0; return ''; }
@@ -1173,7 +1168,7 @@ function askCard(day) {
   const opts = (list, cur) => `<div class="ask-opts">${list.map((l, i) => btn(i, l, cur === i ? 'on' : '')).join('')}</div>`, nums = n => `<div class="ask-nums">${Array.from({ length: n + 1 }, (_, i) => btn(i, i)).join('')}</div>`;
   const more = b.open ? `<p>${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered${b.open < b.n ? '. That answer is marked' : ''}.</p>` : '';
   const [title, body] = {
-    feel: () => ['How do you feel right now?', `<div class="ask-faces">${WELLBEING.map((l, i) => btn(i, `<svg viewBox="8 12 30 26" aria-hidden="true"><path d="M16.5 17.5v1.5M29.5 17.5v1.5"/><path d="${MOUTHS[i]}"/></svg><span>${i === 1 ? 'Below par' : l}</span>`, '', l)).reverse().join('')}</div>`],
+    feel: () => ['How do you feel right now?', `<div class="ask-faces">${WELLBEING.map((l, i) => btn(i, `${faceSvg(i)}<span>${i === 1 ? 'Below par' : l}</span>`, '', l)).reverse().join('')}</div>`],
     pain: () => ['How bad is belly pain?', nums(10)],
     blood: () => ['Any blood today?', more + opts(['None', 'Only streaks', 'Some trips', 'Most trips'], q && b.open < b.n ? q.blood : null)],
     urg: () => ['How urgent was the worst one?', opts(['I could wait', 'Had to hurry', 'Right away', 'Accident'], q && b.open < b.n ? q.urg : null)],
@@ -1182,13 +1177,15 @@ function askCard(day) {
   }[step]();
   return `<section class="ask" aria-labelledby="ask-q"><div class="ask-top"><h2 id="ask-q" tabindex="-1">${title}</h2><span>${total > 1 ? `${total - steps.length + 1} of ${total}` : ''}<button type="button" data-act="askLater">Not now</button></span></div>${body}</section>`;
 }
-// Once there's nothing to ask: the day's score, or what it still needs. Tapping it opens the full log.
+// Once there's nothing to ask: what was answered. The score itself is on the calendar. Tapping this opens the full log.
 function dayCard(date, day, isToday) {
-  const sc = dayScore(day), b = bmDay(day), ci = dayCheckin(day), some = b.logged || !!ci;
-  const title = sc ? `${band(sc.score).label}${isToday ? ' so far today' : ''}` : some ? 'No score yet' : isToday ? 'Nothing logged yet' : 'Nothing logged';
-  const need = !some ? 'Tap to log this day.' : !ci || ci.wellbeing == null ? 'It needs how you feel. Tap to add it.' : !b.logged && isToday ? 'It shows after your first trip, or this evening.' : missingFor(day);
-  const sub = sc ? `${daySay(day)}${b.open ? `. ${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered` : ''}` : `${some && daySay(day) ? `${capFirst(daySay(day))}. ` : ''}${need}`;
-  return `<button type="button" class="ask ask-day ${sc ? `q-l${band(sc.score).i}` : ''}" data-act="quick" data-kind="log" data-date="${date}"><b>${sc ? sc.score : '–'}</b><span>${title}<small>${esc(sub)}</small></span><u>${some ? 'Change' : 'Log'}</u></button>`;
+  const sc = dayScore(day), b = bmDay(day), ci = dayCheckin(day), felt = !!ci && ci.wellbeing != null, some = b.logged || !!ci, urg = day.quick ? day.quick.urg !== null : b.known;
+  const said = [b.logged ? (b.n ? `${b.n} ${plural(b.n, 'trip', 'trips')}` : 'no trips') : '', b.n && b.bloodKnown ? QBLOOD_SAY[b.pts] : '', b.n && urg && b.known && scoreKind() !== 'hbi' ? URGENCY[b.urg].toLowerCase() : '',
+    b.n && b.known && scoreKind() === 'hbi' ? `${b.loose} loose` : '', scoreKind() === 'hbi' && ci && ci.pain != null ? `pain ${Math.round(ci.pain)}/10` : '',
+    b.open ? `${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered` : '', felt && ci.felt > 1 ? `average of ${ci.felt} answers` : ''].filter(Boolean).join(' · ');
+  const need = sc ? '' : !some ? 'Tap to log this day.' : !felt ? 'For a score, add how you felt.' : !b.logged && isToday ? 'Your score shows after your first trip, or this evening.' : missingFor(day);
+  const title = felt ? WELLBEING[ci.wellbeing] : some ? 'No score yet' : isToday ? 'Nothing logged yet' : 'Nothing logged';
+  return `<button type="button" class="ask ask-day" data-act="quick" data-kind="log" data-date="${date}">${felt ? faceSvg(ci.wellbeing) : '<b>–</b>'}<span>${title}<small>${esc([capFirst(said), need].filter(Boolean).join('. '))}</small></span><u>${some ? 'Change' : 'Log'}</u></button>`;
 }
 // The first seven days show as one week, so a new log doesn't open on an empty month.
 const firstDay = () => firstLogDate() || today(), inFirstWeek = () => daysBetween(firstDay(), today()) < 7;
