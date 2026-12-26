@@ -294,10 +294,14 @@ function normDay(d) {
   if (!Array.isArray(d.notes)) d.notes = [];
   return d;
 }
+// Saving the full log replaces the faces tapped before it. Faces tapped after it count again.
+function countedCheckins(day) {
+  const all = (day && day.checkins) || [], at = all.findIndex(c => c.quick);
+  return at < 0 || !all[at].at ? all : all.filter((c, i) => !c.feel || i > at);
+}
 // The day's check-ins combined: feeling and pain are averaged; an extra symptom counts if ticked in any check-in.
 function dayCheckin(day) {
-  const all = (day && day.checkins) || [], whole = all.find(c => c.quick);
-  const list = whole ? all.filter(c => !c.feel || !whole.at || c.t > whole.at) : all;
+  const list = countedCheckins(day);
   if (!list.length) return null;
   const avg = k => { const v = list.map(c => c[k]).filter(x => typeof x === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const w = list.filter(c => c.weight != null).pop(), wb = avg('wellbeing');
@@ -1056,8 +1060,9 @@ function timeline(date) {
   }
   for (const x of day.exercise || []) push(x.t, 'ex', `${esc(x.type)} · ${x.mins || 0} min`, esc([x.intensity, x.steps ? `${fmtNum(x.steps)} steps` : '', x.symptoms && x.symptoms !== 'None' ? x.symptoms.toLowerCase() : ''].filter(Boolean).join(' · ')), `data-act="edit" data-kind="ex" data-id="${x.id}"`, rmBtn('exercise', x.id, 'exercise'));
   for (const x of day.naps || []) push(x.t, 'nap', `Nap · ${x.mins} min`, esc(x.note || ''), `data-act="edit" data-kind="nap" data-id="${x.id}"`, rmBtn('naps', x.id, 'nap'));
+  const counted = countedCheckins(day);
   for (const ci of day.checkins || []) {
-    push(ci.quick ? null : ci.t || '21:00', 'checkin', ci.quick ? 'How the day was' : 'Check-in', esc([ci.wellbeing != null ? WELLBEING[ci.wellbeing] : '', ci.pain != null ? `pain ${ci.pain}/10` : '', ci.fatigue != null ? `tiredness ${ci.fatigue}/10` : '', ci.bloating ? `${SEVERITY[ci.bloating].toLowerCase()} bloating` : '', ci.nausea ? `${SEVERITY[ci.nausea].toLowerCase()} nausea` : '', (ci.extra || []).map(extraLabel).join(', ').toLowerCase(), ci.tenesmus ? 'felt the need, nothing came' : ''].filter(Boolean).join(' · ')), ci.quick ? `data-act="quick" data-kind="log" data-date="${date}"` : `data-act="edit" data-kind="checkin" data-id="${ci.id}"`, ci.quick && day.quick ? '' : rmBtn('checkins', ci.id, 'check-in'));
+    push(ci.quick ? null : ci.t || '21:00', 'checkin', ci.quick ? 'How the day was' : 'Check-in', esc([ci.wellbeing != null ? WELLBEING[ci.wellbeing] : '', ci.pain != null ? `pain ${ci.pain}/10` : '', ci.fatigue != null ? `tiredness ${ci.fatigue}/10` : '', ci.bloating ? `${SEVERITY[ci.bloating].toLowerCase()} bloating` : '', ci.nausea ? `${SEVERITY[ci.nausea].toLowerCase()} nausea` : '', (ci.extra || []).map(extraLabel).join(', ').toLowerCase(), ci.tenesmus ? 'felt the need, nothing came' : '', counted.includes(ci) ? '' : 'not counted, replaced by your full log'].filter(Boolean).join(' · ')), ci.quick ? `data-act="quick" data-kind="log" data-date="${date}"` : `data-act="edit" data-kind="checkin" data-id="${ci.id}"`, ci.quick && day.quick ? '' : rmBtn('checkins', ci.id, 'check-in'));
   }
   for (const u of day.urges || []) {
     push(u.t, 'bm', 'Urge · nothing came', esc([u.urgency ? URGENCY[u.urgency].toLowerCase() : '', u.pain ? `pain ${u.pain}/10` : '', u.night ? 'at night' : '', u.note].filter(Boolean).join(' · ')), `data-act="edit" data-kind="urge" data-id="${u.id}"`, rmBtn('urges', u.id, 'urge'));
@@ -1161,6 +1166,7 @@ function askSteps(day) {
 }
 const MOUTHS = ['M15 27q8 9 16 0', 'M15.5 30h15', 'M15.5 31.5q7.5-3 15 0', 'M15.5 32.5q7.5-6 15 0', 'M15 33.5q8-9 16 0'];
 const faceSvg = i => `<svg class="face" viewBox="8 12 30 26" aria-hidden="true"><path d="M16.5 17.5v1.5M29.5 17.5v1.5"/><path d="${MOUTHS[i]}"/></svg>`;
+const focusAsk = () => requestAnimationFrame(() => requestAnimationFrame(() => { const f = $('#ask-q') || $('.ask-day'); if (f) f.focus({ preventScroll: true }); }));
 function askCard(day) {
   const steps = askSteps(day), step = steps[0], b = bmDay(day), q = day.quick;
   if (!step) { S.askDone = 0; return ''; }
@@ -1177,7 +1183,7 @@ function askCard(day) {
   }[step]();
   return `<section class="ask" aria-labelledby="ask-q"><div class="ask-top"><h2 id="ask-q" tabindex="-1">${title}</h2><span>${total > 1 ? `${total - steps.length + 1} of ${total}` : ''}<button type="button" data-act="askLater">Not now</button></span></div>${body}</section>`;
 }
-// Once there's nothing to ask: what was answered. The score itself is on the calendar. Tapping this opens the full log.
+// Once there's nothing to ask: what was answered. The score itself is on the calendar. Tapping it lets any one answer be changed.
 function dayCard(date, day, isToday) {
   const sc = dayScore(day), b = bmDay(day), ci = dayCheckin(day), felt = !!ci && ci.wellbeing != null, some = b.logged || !!ci, urg = day.quick ? day.quick.urg !== null : b.known;
   const said = [b.logged ? (b.n ? `${b.n} ${plural(b.n, 'trip', 'trips')}` : 'no trips') : '', b.n && b.bloodKnown ? QBLOOD_SAY[b.pts] : '', b.n && urg && b.known && scoreKind() !== 'hbi' ? URGENCY[b.urg].toLowerCase() : '',
@@ -1185,7 +1191,32 @@ function dayCard(date, day, isToday) {
     b.open ? `${b.open} ${plural(b.open, 'trip', 'trips')} since you last answered` : '', felt && ci.felt > 1 ? `average of ${ci.felt} answers` : ''].filter(Boolean).join(' · ');
   const need = sc ? '' : !some ? 'Tap to log this day.' : !felt ? 'For a score, add how you felt.' : !b.logged && isToday ? 'Your score shows after your first trip, or this evening.' : missingFor(day);
   const title = felt ? WELLBEING[ci.wellbeing] : some ? 'No score yet' : isToday ? 'Nothing logged yet' : 'Nothing logged';
-  return `<button type="button" class="ask ask-day" data-act="quick" data-kind="log" data-date="${date}">${felt ? faceSvg(ci.wellbeing) : '<b>–</b>'}<span>${title}<small>${esc([capFirst(said), need].filter(Boolean).join('. '))}</small></span><u>${some ? 'Change' : 'Log'}</u></button>`;
+  return `<button type="button" class="ask ask-day" data-act="${some ? 'editDay' : 'quick'}" data-kind="log" data-date="${date}">${felt ? faceSvg(ci.wellbeing) : '<b>–</b>'}<span>${title}<small>${esc([capFirst(said), need].filter(Boolean).join('. '))}</small></span><u>${some ? 'Change' : 'Log'}</u></button>`;
+}
+// Change: every answer behind the day's score, each one tap away. S.edit is 'menu', or the answer being changed.
+function editCard(date, day) {
+  const b = bmDay(day), hbi = scoreKind() === 'hbi', felt = countedCheckins(day).filter(c => c.wellbeing != null), last = felt[felt.length - 1], byTrip = (day.bm || []).some(x => !x.tap && (hbi ? x.bristol : x.blood != null));
+  const row = (k, id, label, value) => `<li><button type="button" data-act="${k === 'trips' ? 'fullDay' : 'editPick'}" data-k="${k}" data-id="${id}"><span>${label}</span><b>${esc(value)}</b>${icon('right')}</button></li>`;
+  const top = title => `<div class="ask-top"><h2 id="ask-q" tabindex="-1">${title}</h2><span><button type="button" data-act="editClose">Cancel</button></span></div>`;
+  if (S.edit === 'menu') {
+    const when = c => (c.quick ? 'Felt, whole day' : `Felt at ${fmtTime(c.t)}`), k = byTrip ? 'trips' : null;
+    return `<section class="ask" aria-labelledby="ask-q">${top('What do you want to change?')}<ul class="ask-list">
+      ${felt.length ? felt.map(c => row('feel', c.id, when(c), WELLBEING[c.wellbeing])).join('') : row('feel', '', 'How you felt', 'Not answered')}
+      ${hbi && last ? row('pain', last.id, 'Belly pain', last.pain != null ? `${last.pain} out of 10` : 'Not answered') : ''}
+      ${b.n ? (hbi ? row(k || 'loose', '', 'Loose or watery', b.known ? String(b.loose) : 'Not answered') : row(k || 'blood', '', 'Blood', b.bloodKnown ? QBLOOD[b.pts] : 'Not answered') + row(k || 'urg', '', 'Urgency', b.known ? URGENCY[b.urg] : 'Not answered')) : ''}
+      ${row('trips', '', 'Bathroom trips', b.logged ? String(b.n) : 'Not logged')}
+    </ul><button type="button" class="ask-full" data-act="quick" data-kind="log" data-date="${date}">Redo the whole log</button></section>`;
+  }
+  const { k, id } = S.edit, c = felt.find(x => x.id === id), btn = (v, html, on, label = '') => `<button type="button" class="${on ? 'on' : ''}" data-act="editSet" data-v="${v}" aria-pressed="${on}"${label ? ` aria-label="${label}"` : ''}>${html}</button>`;
+  const opts = (list, cur) => `<div class="ask-opts">${list.map((l, i) => btn(i, l, cur === i)).join('')}</div>`, nums = (n, cur) => `<div class="ask-nums">${Array.from({ length: n + 1 }, (_, i) => btn(i, i, cur === i)).join('')}</div>`;
+  const [title, body] = {
+    feel: () => [c && !c.quick ? `How did you feel at ${fmtTime(c.t)}?` : 'How did you feel?', `<div class="ask-faces">${WELLBEING.map((l, i) => btn(i, `${faceSvg(i)}<span>${i === 1 ? 'Below par' : l}</span>`, !!c && c.wellbeing === i, l)).reverse().join('')}</div>${c && felt.length > 1 ? '<button type="button" class="ask-full" data-act="editDrop">Remove this answer</button>' : ''}`],
+    pain: () => ['How bad was belly pain?', nums(10, c ? c.pain : null)],
+    blood: () => ['Any blood?', opts(['None', 'Only streaks', 'Some trips', 'Most trips'], b.bloodKnown ? b.pts : null)],
+    urg: () => ['How urgent was the worst one?', opts(['I could wait', 'Had to hurry', 'Right away', 'Accident'], b.known ? b.urg : null)],
+    loose: () => ['How many were loose or watery?', nums(Math.min(b.n, 23), b.known ? b.loose : null)],
+  }[k]();
+  return `<section class="ask" aria-labelledby="ask-q">${top(title)}${body}</section>`;
 }
 // The first seven days show as one week, so a new log doesn't open on an empty month.
 const firstDay = () => firstLogDate() || today(), inFirstWeek = () => daysBetween(firstDay(), today()) < 7;
@@ -1222,16 +1253,16 @@ function viewHome() {
     <p class="q-say">${week && !scored ? 'Each day you log fills in with a colour.' : weekLead()}</p></div>
     <div class="q-cal ${week ? 'week' : ''}">${(week ? dates.map(d => WEEKDAYS[(parseYmd(d).getDay() + 6) % 7]) : WEEKDAYS).map(w => `<span class="q-wd" aria-hidden="true">${String(w).slice(0, 1)}</span>`).join('')}${cells.join('')}</div>
     <div class="q-key">${['Low', 'Mild', 'Moderate', 'High'].map((l, i) => `<span class="q-l${i}"><i></i>${l}</span>`).join('')}<button type="button" class="q-more" data-act="fullDay" aria-label="All details for ${isToday ? 'today' : fmtDay(date)}">All details</button></div>
-    ${taps ? todayLine() : ''}${week ? startSteps() : ''}
+    ${taps && S.edit !== 'menu' ? todayLine() : ''}${week && S.edit !== 'menu' ? startSteps() : ''}
     <div class="q-panel">
       ${isToday ? '' : `<div class="q-which"><span>${fmtDay(date)}</span><button type="button" data-act="backToday">Back to today</button></div>`}
-      ${(taps && askCard(day)) || dayCard(date, day, isToday)}
-      <div class="q-tiles ${taps ? 'five' : ''}">
+      ${S.edit ? editCard(date, day) : (taps && askCard(day)) || dayCard(date, day, isToday)}
+      ${S.edit === 'menu' ? '' : `<div class="q-tiles ${taps ? 'five' : ''}">
         ${tile('sleep', 'd-sleep', 'Sleep', sl ? fmtDur(inBed) : isToday ? 'Add' : 'Not logged')}
         ${tile('food', 'd-meal', 'Food', nMeals ? `${nMeals} ${plural(nMeals, 'item', 'items')}` : (day.skipped || []).length ? 'Logged' : isToday ? 'Add' : 'Not logged')}
         ${tile('meds', 'd-med', 'Medicine', medsLine(date))}
         ${taps ? tap('tapTrip', 'd-trip', 'bm', 'Trip', `${bmDay(day).n} today`, 'Log a bathroom trip now') + tap('tapWater', 'd-water', 'water', 'Water', `${day.water || 0} of ${D().settings.waterGoal || 8}`, 'Add a glass of water') : ''}
-      </div>
+      </div>`}
     </div></div>`;
 }
 // Sleep times as minutes after 8 PM, so one night is one straight line.
@@ -2736,7 +2767,7 @@ function initSheetSwipe(form) {
 /* ---------- Back button ---------- */
 // One history step for a tab other than Today, and one more for an open form. Back undoes them in order.
 let histAt = 0, histBusy = false, histQueued = false;
-const histWant = () => (S.tab !== 'today' ? 1 : 0) + (sheetCtx ? 1 : 0) + (S.q ? 1 + S.q.step : 0);
+const histWant = () => (S.tab !== 'today' ? 1 : 0) + (sheetCtx ? 1 : 0) + (S.q ? 1 + S.q.step : 0) + (S.edit ? (S.edit === 'menu' ? 1 : 2) : 0);
 // Waits for the current action to finish, so one form replacing another doesn't touch the history.
 function syncHistory() { if (!histQueued) { histQueued = true; setTimeout(applyHistory, 0); } }
 function applyHistory() {
@@ -2751,6 +2782,7 @@ function applyHistory() {
 window.addEventListener('popstate', e => {
   histAt = (e.state && e.state.l) || 0;
   if (histBusy) { histBusy = false; syncHistory(); return; }
+  if (S.edit && !S.q && !sheetCtx && histWant() > histAt) { S.edit = histWant() - histAt > 1 || S.edit === 'menu' ? null : 'menu'; render(); syncHistory(); return; }
   if (S.q && histWant() > histAt) { const over = histWant() - histAt; if (S.q.step >= over) { S.q.step -= over; drawQuick(true); } else closeQuick(); }
   if (sheetCtx && histWant() > histAt) requestCloseSheet(true);
   if (!sheetCtx && histWant() > histAt) { S.tlKind = null; S.tab = 'today'; render(); window.scrollTo(0, 0); }
@@ -2899,11 +2931,13 @@ function sheetBm(date, entry, kind = 'bm') {
         if (amt('watery') != null) x.watery = amt('watery');
       }
       mutDay(date, d => {
-        const was = d.bm.some(y => y.id === e.id), total = bmDay(d).n;
+        const at = d.bm.findIndex(y => y.id === e.id), was = at >= 0, total = bmDay(d).n;
         for (const k of Object.values(BM_LIST)) d[k] = d[k].filter(y => y.id !== e.id);
         if (d.quick && !was && what === 'bm') { const full = x.blood != null && x.urgency != null, asked = d.quick.asked ?? d.quick.trips; d.quick = Object.assign({}, d.quick, { trips: total + 1, asked: asked + (full ? 1 : 0) }); }
         if (was && what !== 'bm') fewerTrips(d);
-        d[BM_LIST[what]].push(x);
+        // a tapped trip that now has its own answers no longer needs asking about
+        if (d.quick && was && what === 'bm' && entry.tap && at >= (d.quick.asked ?? d.quick.trips) && x.blood != null && x.urgency != null) { const asked = d.quick.asked ?? d.quick.trips; d.quick = Object.assign({}, d.quick, { asked: Math.min(d.quick.trips, asked + 1) }); }
+        if (was && what === 'bm') d.bm.splice(at, 0, x); else d[BM_LIST[what]].push(x); // an edited trip keeps its place
       });
       if (!entry) toast({ bm: 'Bathroom trip logged', urge: 'Urge logged. It isn\'t counted as a trip.', gas: 'Gas logged. It isn\'t counted as a trip.' }[what]);
     },
@@ -3923,12 +3957,40 @@ const A = {
   dismissSheet() { requestCloseSheet(); },
   keepEditing() { askDiscard(false); },
   discardSheet() { closeSheet(); },
-  tab(el) { S.tlKind = null; S.tab = el.dataset.tab; if (S.tab === 'today') { S.date = today(); S.followToday = true; S.histMonth = today().slice(0, 7); } render(); window.scrollTo(0, 0); },
-  quick(el) { openQuick(el.dataset.kind, el.dataset.date || S.date); },
+  tab(el) { S.edit = null; S.tlKind = null; S.tab = el.dataset.tab; if (S.tab === 'today') { S.date = today(); S.followToday = true; S.histMonth = today().slice(0, 7); } render(); window.scrollTo(0, 0); },
+  quick(el) { S.edit = null; openQuick(el.dataset.kind, el.dataset.date || S.date); },
   q(el) { quickAct(el); },
-  pickDay(el) { S.date = el.dataset.date; S.followToday = S.date === today(); render(); const b = document.querySelector(`.q-day[data-date="${S.date}"]`); if (b) b.focus({ preventScroll: true }); },
-  backToday() { S.date = today(); S.followToday = true; S.histMonth = today().slice(0, 7); render(); },
+  pickDay(el) { S.edit = null; S.date = el.dataset.date; S.followToday = S.date === today(); render(); const b = document.querySelector(`.q-day[data-date="${S.date}"]`); if (b) b.focus({ preventScroll: true }); },
+  backToday() { S.edit = null; S.date = today(); S.followToday = true; S.histMonth = today().slice(0, 7); render(); },
   homeView(el) { S.homeView = el.dataset.v; S.histMonth = today().slice(0, 7); render(); const b = document.querySelector(`[data-act="homeView"][data-v="${el.dataset.v}"]`); if (b) b.focus({ preventScroll: true }); },
+  editDay() { S.edit = 'menu'; render(); focusAsk(); },
+  editPick(el) { S.edit = { k: el.dataset.k, id: el.dataset.id }; render(); focusAsk(); },
+  editClose() { S.edit = S.edit === 'menu' ? null : 'menu'; render(); focusAsk(); },
+  editDrop() {
+    const date = S.date, old = clone(D().days[date]), id = S.edit.id;
+    S.edit = null; mutDay(date, d => { d.checkins = d.checkins.filter(c => c.id !== id); }); Store.flush();
+    toast('Answer removed', 'Undo', () => putDay(date, old)); focusAsk();
+  },
+  editSet(el) {
+    if (S.askBusy || !S.edit || S.edit === 'menu') return;
+    const { k, id } = S.edit, v = Number(el.dataset.v), date = S.date, old = D().days[date] ? clone(D().days[date]) : null;
+    S.askBusy = true;
+    el.parentElement.querySelectorAll('.on').forEach(x => x.classList.remove('on')); el.classList.add('on');
+    setTimeout(() => {
+      S.askBusy = false; S.edit = null; S.fresh = date;
+      mutDay(date, d => {
+        const b = bmDay(d), c = d.checkins.find(x => x.id === id);
+        if (k === 'feel' || k === 'pain') {
+          if (c) c[k === 'feel' ? 'wellbeing' : 'pain'] = v;
+          else d.checkins.push(date === today() ? { id: uid(), feel: true, t: nowHM(), wellbeing: v, pain: null, extra: [] } : { id: 'quick', quick: true, t: null, at: '23:59', wellbeing: v, pain: null, extra: [] });
+        } else {
+          // Answers cover every trip logged so far. One that was never given stays unanswered.
+          d.quick = Object.assign({ night: b.night, blood: b.bloodKnown ? b.pts : null, urg: b.known ? b.urg : null }, d.quick, { trips: b.n, asked: b.n, [k]: v });
+        }
+      });
+      Store.flush(); toast('Changed', 'Undo', () => putDay(date, old)); focusAsk();
+    }, 280);
+  },
   askLater() { S.feelSkip = `${today()}|${feelTime(nowHM())}`; S.askNow = false; S.askBlood = null; if (!SAMPLE) { R.settings.feelSkip = S.feelSkip; saveSettings(); Store.flush(); } render(); },
   answer(el) {
     if (S.askBusy) return; // the tapped answer shows for a moment before the next question
@@ -3939,7 +4001,7 @@ const A = {
     setTimeout(() => {
       S.askBusy = false; S.askDone = (S.askDone || 0) + 1;
       const undo = () => { S.askNow = false; S.askBlood = null; S.askDone = 0; putDay(date, old); }, given = { night: bmDay(old).night };
-      if (k === 'feel') { S.askNow = true; S.askBlood = null; mutDay(date, d => { d.checkins.push({ id: uid(), feel: true, t: nowHM(), wellbeing: v, pain: null, extra: [] }); }); toast(`Saved: ${WELLBEING[v].toLowerCase()}`, 'Undo', undo); }
+      if (k === 'feel') { S.askNow = bmDay(old).open > 0; S.askBlood = null; mutDay(date, d => { d.checkins.push({ id: uid(), feel: true, t: nowHM(), wellbeing: v, pain: null, extra: [] }); }); toast(`Saved: ${WELLBEING[v].toLowerCase()}`, 'Undo', undo); }
       if (k === 'pain') { mutDay(date, d => { d.checkins.filter(c => c.feel).pop().pain = v; }); toast(`Saved: pain ${v} out of 10`, 'Undo', undo); }
       if (k === 'blood') { S.askBlood = v; render(); }
       if (k === 'urg') {
@@ -3951,7 +4013,7 @@ const A = {
       if (k === 'loose') { S.askNow = false; S.fresh = date; mutDay(date, d => { const n = bmDay(d).n; d.quick = Object.assign({ blood: null, urg: null }, d.quick, given, { trips: n, asked: n, loose: Math.min(v, n) }); }); toast('Saved', 'Undo', undo); }
       if (k === 'none') { S.fresh = date; mutDay(date, d => { d.quick = { trips: 0, asked: 0, night: 0, blood: 0, urg: 0, loose: 0 }; }); toast('Saved: no trips so far', 'Undo', undo); }
       Store.flush();
-      requestAnimationFrame(() => requestAnimationFrame(() => { const f = $('#ask-q') || $('.ask-day'); if (f) f.focus({ preventScroll: true }); }));
+      focusAsk();
     }, 280);
   },
   tapTrip() {
@@ -3973,7 +4035,7 @@ const A = {
     toast(`${n} ${plural(n, 'glass', 'glasses')} today`, 'Undo', () => mutDay(date, d => { d.water = Math.max(0, (d.water || 0) - 1); d.waterT = (d.waterT || []).slice(0, -1); }));
     refocus('tapWater');
   },
-  fullDay() { S.tab = 'day'; S.tlKind = null; render(); window.scrollTo(0, 0); },
+  fullDay() { S.edit = null; S.tab = 'day'; S.tlKind = null; render(); window.scrollTo(0, 0); },
   openHistory() { S.tab = 'history'; S.histMonth = today().slice(0, 7); render(); window.scrollTo(0, 0); },
   scheme(el) { R.settings.scheme = el.dataset.v; applyScheme(R.settings.scheme, R.settings.theme); if (SAMPLE) Store.write('meta/settings', R.settings); else saveSettings(); render(); const b = document.querySelector(`[data-act="scheme"][data-v="${R.settings.scheme}"]`); if (b) b.focus({ preventScroll: true }); },
   rmQuick(el) { const date = el.dataset.date, old = clone(D().days[date]); mutDay(date, d => { delete d.quick; d.checkins = d.checkins.filter(c => c.id !== 'quick'); }); toast('Deleted the quick symptom log', 'Undo', () => putDay(date, old)); },
@@ -4251,6 +4313,7 @@ document.addEventListener('submit', e => { if (['settings-form', 'reminders-form
 document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.key; if (k) S.open[k] = e.target.open; }, true);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && S.q) return closeQuick();
+  if (e.key === 'Escape' && S.edit && !sheetCtx) return A.editClose();
   if (e.key === 'Escape' && sheetCtx && !sheetCtx.watcher) requestCloseSheet(true);
   const chart = e.target && e.target.closest && e.target.closest('.chart[tabindex]');
   if (chart && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); stepChart(chart, e.key); }
